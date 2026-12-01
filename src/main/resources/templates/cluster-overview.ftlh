@@ -18,6 +18,7 @@
 <@template.header "Broker List"/>
 
 <script src="<@spring.url '/js/powerFilter.js'/>"></script>
+<script src="<@spring.url '/js/topic-table-sort.js'/>"></script>
 
 
 <#setting number_format="0">
@@ -48,6 +49,7 @@
                 <td><i class="fa fa-heartbeat"></i>&nbsp;&nbsp;Total under-replicated partitions</td>
                 <td <#if clusterSummary.underReplicatedCount gt 0>class="warning"</#if>>${clusterSummary.underReplicatedCount}</td>
             </tr>
+            <#include "includes/cluster-jmx-summary.ftlh">
             </tbody>
         </table>
     </div>
@@ -100,51 +102,92 @@
 
     <div id="topics">
         <h3><i class="fa fa-database"></i> Topics&nbsp;&nbsp;&nbsp;<a href="<@spring.url '/acl'/>"><i class="fa fa-lock"></i> ACLs</a></h3>
-        <table class="table table-bordered">
+        <table id="topics-table" class="table table-bordered"
+               <#if (jmxMetricsEnabled!false) && (jmxDefaultSortByMessageRate!true)>data-default-sort-col="5" data-default-sort-dir="desc"</#if>>
             <thead>
             <tr>
-                <th>
-                    Name
+                <th class="sortable" data-sort-type="text" data-default-dir="asc">
+                    Name <i class="fa fa-sort sort-icon"></i>
 
                     <span style="font-weight:normal;">
                             &nbsp;<INPUT id='filter' size=25 NAME='searchRow' title='Just type to filter the rows'>&nbsp;
                         <span id="rowCount"></span>
                     </span>
                 </th>
-                <th>
+                <th class="sortable" data-sort-type="number" data-default-dir="desc">
                     Partitions
                     <a title="Number of partitions in the topic"
                        data-toggle="tooltip" data-placement="top" href="#"
                     ><i class="fa fa-question-circle"></i></a>
+                    <i class="fa fa-sort sort-icon"></i>
                 </th>
-                <th>
+                <th class="sortable" data-sort-type="number" data-default-dir="asc">
                     % Preferred
                     <a title="Percent of partitions where the preferred broker has been assigned leadership"
                        data-toggle="tooltip" data-placement="top" href="#"
                     ><i class="fa fa-question-circle"></i></a>
+                    <i class="fa fa-sort sort-icon"></i>
                 </th>
-                <th>
+                <th class="sortable" data-sort-type="number" data-default-dir="desc">
                     # Under-replicated
                     <a title="Number of partition replicas that are not in sync with the primary partition"
                        data-toggle="tooltip" data-placement="top" href="#"
                     ><i class="fa fa-question-circle"></i></a>
+                    <i class="fa fa-sort sort-icon"></i>
                 </th>
-                <th>Custom Config</th>
+                <th class="sortable" data-sort-type="text" data-default-dir="desc">
+                    Custom Config <i class="fa fa-sort sort-icon"></i>
+                </th>
+                <#if (jmxMetricsEnabled!false)>
+                    <th class="sortable text-right" data-sort-type="number" data-default-dir="desc">
+                        Producer Message/Sec
+                        <a title="1-minute incoming message rate (JMX MessagesInPerSec summed across brokers)"
+                           data-toggle="tooltip" data-placement="top" href="#"
+                        ><i class="fa fa-question-circle"></i></a>
+                        <i class="fa fa-sort sort-icon"></i>
+                    </th>
+                    <th class="sortable text-right" data-sort-type="number" data-default-dir="desc">
+                        Bytes In/Sec
+                        <a title="1-minute incoming byte rate (JMX BytesInPerSec summed across brokers)"
+                           data-toggle="tooltip" data-placement="top" href="#"
+                        ><i class="fa fa-question-circle"></i></a>
+                        <i class="fa fa-sort sort-icon"></i>
+                    </th>
+                    <th class="sortable text-right" data-sort-type="number" data-default-dir="desc">
+                        Bytes Out/Sec
+                        <a title="1-minute outgoing byte rate (JMX BytesOutPerSec summed across brokers)"
+                           data-toggle="tooltip" data-placement="top" href="#"
+                        ><i class="fa fa-question-circle"></i></a>
+                        <i class="fa fa-sort sort-icon"></i>
+                    </th>
+                </#if>
             </tr>
             </thead>
             <tbody>
             <#if topics?size == 0>
                 <tr>
-                    <td colspan="5">No topics available</td>
+                    <td colspan="${(jmxMetricsEnabled!false)?then(8, 5)}">No topics available</td>
                 </tr>
             </#if>
             <#list topics as t>
                 <tr class="dataRow">
                     <td><a href="<@spring.url '/topic/${t.name}'/>">${t.name}</a></td>
-                    <td>${t.partitions?size}</td>
-                    <td <#if t.preferredReplicaPercent lt 1.0>class="warning"</#if>>${t.preferredReplicaPercent?string.percent}</td>
-                    <td <#if t.underReplicatedPartitions?size gt 0>class="warning"</#if>>${t.underReplicatedPartitions?size}</td>
+                    <td data-sort-value="${t.partitions?size?c}">${t.partitions?size}</td>
+                    <td data-sort-value="${t.preferredReplicaPercent?c}" <#if t.preferredReplicaPercent lt 1.0>class="warning"</#if>>${t.preferredReplicaPercent?string.percent}</td>
+                    <td data-sort-value="${t.underReplicatedPartitions?size?c}" <#if t.underReplicatedPartitions?size gt 0>class="warning"</#if>>${t.underReplicatedPartitions?size}</td>
                     <td><@template.yn t.config?size gt 0/></td>
+                    <#if (jmxMetricsEnabled!false)>
+                        <#if jmxMetricsSnapshot?? && jmxMetricsSnapshot.anyBrokerReachable>
+                            <#assign tm = jmxMetricsSnapshot.getMetricsForTopic(t.name)>
+                            <td class="text-right" data-sort-value="${tm.messagesInPerSec.oneMinuteRate?c}" title="${tm.messagesInPerSec.tooltip}">${tm.messagesInPerSec.formattedOneMinuteDecimal}</td>
+                            <td class="text-right" data-sort-value="${tm.bytesInPerSec.oneMinuteRate?c}" title="${tm.bytesInPerSec.tooltip}">${tm.bytesInPerSec.formattedOneMinuteRate}</td>
+                            <td class="text-right" data-sort-value="${tm.bytesOutPerSec.oneMinuteRate?c}" title="${tm.bytesOutPerSec.tooltip}">${tm.bytesOutPerSec.formattedOneMinuteRate}</td>
+                        <#else>
+                            <td class="text-right text-muted" data-sort-value="-1">-</td>
+                            <td class="text-right text-muted" data-sort-value="-1">-</td>
+                            <td class="text-right text-muted" data-sort-value="-1">-</td>
+                        </#if>
+                    </#if>
                 </tr>
             </#list>
             </tbody>

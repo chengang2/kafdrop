@@ -114,6 +114,8 @@
 
     </div>
 
+    <#include "includes/topic-metrics.ftlh">
+
     <div class="row">
         <div id="partition-detail" class="col-md-8">
             <h3>Partition Detail</h3>

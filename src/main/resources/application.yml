@@ -45,3 +45,14 @@ kafka:
   truststoreFile: "${KAFKA_TRUSTSTORE_FILE:kafka.truststore.jks}"
   propertiesFile : "${KAFKA_PROPERTIES_FILE:kafka.properties}"
   keystoreFile: "${KAFKA_KEYSTORE_FILE:kafka.keystore.jks}"
+
+jmx:
+  enabled: ${JMX_ENABLED:}
+  port: ${JMX_PORT:}
+  poll-interval-ms: ${JMX_POLL_INTERVAL_MS:15000}
+  connect-timeout-ms: ${JMX_CONNECT_TIMEOUT_MS:5000}
+  read-timeout-ms: ${JMX_READ_TIMEOUT_MS:5000}
+  scrape-timeout-ms: ${JMX_SCRAPE_TIMEOUT_MS:20000}
+  override-rmi-host: ${JMX_OVERRIDE_RMI_HOST:true}
+  max-concurrency: ${JMX_MAX_CONCURRENCY:8}
+  default-sort-by-message-rate: ${JMX_DEFAULT_SORT_BY_MESSAGE_RATE:true}

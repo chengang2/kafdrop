@@ -1,0 +1,196 @@
+package kafdrop.consumers;
+
+import kafdrop.config.KafkaConfiguration;
+import org.apache.kafka.common.TopicPartition;
+import org.junit.jupiter.api.Test;
+import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+final class ConsumerOverviewServiceTest {
+  @Test
+  void aggregatesCoverageAndLagAndSortsByTotalLagDescending() {
+    final var rawData = new ConsumerGroupAdminSource.RawConsumerClusterData(
+      List.of(
+        // Group with zero lag (committed offset slightly ahead of latest due to race -> clamped to 0)
+        new ConsumerGroupAdminSource.RawGroupInfo(
+          "alpha-zero-lag",
+          "Stable",
+          "Classic",
+          2,
+          Map.of(
+            new TopicPartition("orders-topic", 0), 105L,
+            new TopicPartition("orders-topic", 1), 200L
+          ),
+          Set.of(
+            new TopicPartition("orders-topic", 0),
+            new TopicPartition("orders-topic", 1)
+          )
+        ),
+        // Group with highest lag across two topics + one deleted topic
+        new ConsumerGroupAdminSource.RawGroupInfo(
+          "zeta-lagging-group",
+          "Stable",
+          "Consumer",
+          4,
+          Map.of(
+            new TopicPartition("orders-topic", 0), 50L,
+            new TopicPartition("payments-topic", 0), 100L,
+            new TopicPartition("payments-topic", 1), 150L,
+            new TopicPartition("deleted-topic", 0), 10L
+          ),
+          Set.of(
+            new TopicPartition("orders-topic", 0),
+            new TopicPartition("payments-topic", 0),
+            new TopicPartition("payments-topic", 1)
+          )
+        ),
+        // Brand-new group with assigned partitions but no committed offsets yet
+        new ConsumerGroupAdminSource.RawGroupInfo(
+          "new-assigned-group",
+          "Stable",
+          "Classic",
+          1,
+          Map.of(),
+          Set.of(
+            new TopicPartition("orders-topic", 0),
+            new TopicPartition("orders-topic", 1)
+          )
+        ),
+        // Empty group with no committed offsets or assignments
+        new ConsumerGroupAdminSource.RawGroupInfo(
+          "idle-empty-group",
+          "Empty",
+          "Classic",
+          0,
+          Map.of(),
+          Set.of()
+        )
+      ),
+      Map.of(
+        "orders-topic", 2,
+        "payments-topic", 2
+      ),
+      Map.of(
+        new TopicPartition("orders-topic", 0), 100L,
+        new TopicPartition("orders-topic", 1), 200L,
+        new TopicPartition("payments-topic", 0), 600L,
+        new TopicPartition("payments-topic", 1), 900L
+      )
+    );
+
+    final var now = Instant.parse("2026-12-01T06:00:00Z");
+    final var snapshot = ConsumerOverviewService.buildSnapshot(rawData, now);
+
+    assertEquals(4, snapshot.getTotalConsumerCount());
+    assertEquals(3, snapshot.getActiveConsumerCount());
+    assertEquals(1, snapshot.getLaggingConsumerCount());
+    assertEquals(1300L, snapshot.getClusterTotalLag());
+
+    // Default sort order: Total Lag desc, then groupId asc (lagAvailable >= 0 before unavailable -1)
+    assertEquals(
+      List.of("zeta-lagging-group", "alpha-zero-lag", "idle-empty-group", "new-assigned-group"),
+      snapshot.getConsumers().stream().map(ConsumerOverviewVO::getGroupId).toList()
+    );
+
+    final var lagging = snapshot.getConsumers().get(0);
+    assertEquals(1300L, lagging.getTotalLag());
+    assertTrue(lagging.isHasLag());
+    assertTrue(lagging.isHasCommittedOffsets());
+    assertEquals(3, lagging.getTopicCount());
+
+    // Topics inside a consumer are sorted by lag desc (payments: 1250, orders: 50, deleted: unavailable)
+    assertEquals("payments-topic", lagging.getTopics().get(0).getTopic());
+    assertEquals(100, lagging.getTopics().get(0).getCoveragePercent());
+    assertEquals(1250L, lagging.getTopics().get(0).getLag());
+    assertEquals("(100% coverage, 1,250 lag)", lagging.getTopics().get(0).getSummaryLabel());
+
+    assertEquals("orders-topic", lagging.getTopics().get(1).getTopic());
+    assertEquals(50, lagging.getTopics().get(1).getCoveragePercent());
+    assertEquals(50L, lagging.getTopics().get(1).getLag());
+    assertEquals("(50% coverage, 50 lag)", lagging.getTopics().get(1).getSummaryLabel());
+
+    assertEquals("deleted-topic", lagging.getTopics().get(2).getTopic());
+    assertFalse(lagging.getTopics().get(2).isLagAvailable());
+    assertEquals("(coverage unavailable, Lag unavailable)", lagging.getTopics().get(2).getSummaryLabel());
+
+    final var zeroLag = snapshot.getConsumers().get(1);
+    assertEquals(0L, zeroLag.getTotalLag());
+    assertFalse(zeroLag.isHasLag());
+    assertEquals("(100% coverage, 0 lag)", zeroLag.getTopics().get(0).getSummaryLabel());
+
+    final var newAssigned = snapshot.getConsumers().get(3);
+    assertFalse(newAssigned.isHasCommittedOffsets());
+    assertFalse(newAssigned.isLagAvailable());
+    assertEquals("-", newAssigned.getFormattedTotalLag());
+    assertEquals("(100% coverage, Lag unavailable)", newAssigned.getTopics().get(0).getSummaryLabel());
+  }
+
+  @Test
+  void cachesSnapshotWithinTtlAndRefreshesOnDemandOrExpiry() {
+    final var source = mock(ConsumerGroupAdminSource.class);
+    when(source.loadAll()).thenReturn(new ConsumerGroupAdminSource.RawConsumerClusterData(List.of(), Map.of(), Map.of()));
+
+    final var nowRef = new AtomicReference<>(Instant.parse("2026-12-01T06:00:00Z"));
+    final Clock mutableClock = new Clock() {
+      @Override
+      public java.time.ZoneId getZone() {
+        return ZoneOffset.UTC;
+      }
+
+      @Override
+      public Clock withZone(java.time.ZoneId zone) {
+        return this;
+      }
+
+      @Override
+      public Instant instant() {
+        return nowRef.get();
+      }
+    };
+
+    final var service = new ConsumerOverviewService(source, 10_000L, mutableClock);
+
+    service.getSnapshot(false);
+    nowRef.set(Instant.parse("2026-12-01T06:00:05Z"));
+    service.getSnapshot(false);
+    verify(source, times(1)).loadAll();
+
+    // Force refresh bypasses TTL
+    service.getSnapshot(true);
+    verify(source, times(2)).loadAll();
+
+    // Expiry triggers reload
+    nowRef.set(Instant.parse("2026-12-01T06:00:20Z"));
+    service.getSnapshot(false);
+    verify(source, times(3)).loadAll();
+  }
+
+  @Test
+  void springComponentScanInstantiatesAllConsumersBeans() {
+    try (var context = new AnnotationConfigApplicationContext()) {
+      context.registerBean(KafkaConfiguration.class, KafkaConfiguration::new);
+      context.scan("kafdrop.consumers");
+      context.refresh();
+
+      assertNotNull(context.getBean(KafkaConsumerGroupAdminSource.class));
+      assertNotNull(context.getBean(ConsumerOverviewService.class));
+      assertNotNull(context.getBean(ConsumerOverviewController.class));
+    }
+  }
+}

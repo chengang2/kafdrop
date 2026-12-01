@@ -101,7 +101,7 @@
     </div>
 
     <div id="topics">
-        <h3><i class="fa fa-database"></i> Topics&nbsp;&nbsp;&nbsp;<a href="<@spring.url '/acl'/>"><i class="fa fa-lock"></i> ACLs</a></h3>
+        <h3><i class="fa fa-database"></i> Topics&nbsp;&nbsp;&nbsp;<a href="<@spring.url '/consumers'/>"><i class="fa fa-users"></i> Consumers</a>&nbsp;&nbsp;&nbsp;<a href="<@spring.url '/acl'/>"><i class="fa fa-lock"></i> ACLs</a></h3>
         <table id="topics-table" class="table table-bordered"
                <#if (jmxMetricsEnabled!false) && (jmxDefaultSortByMessageRate!true)>data-default-sort-col="5" data-default-sort-dir="desc"</#if>>
             <thead>

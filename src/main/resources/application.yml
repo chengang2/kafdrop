@@ -56,3 +56,6 @@ jmx:
   override-rmi-host: ${JMX_OVERRIDE_RMI_HOST:true}
   max-concurrency: ${JMX_MAX_CONCURRENCY:8}
   default-sort-by-message-rate: ${JMX_DEFAULT_SORT_BY_MESSAGE_RATE:true}
+
+consumers:
+  cache-ttl-ms: ${CONSUMERS_CACHE_TTL_MS:10000}

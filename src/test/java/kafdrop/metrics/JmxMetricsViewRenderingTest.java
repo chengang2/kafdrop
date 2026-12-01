@@ -64,8 +64,8 @@ final class JmxMetricsViewRenderingTest {
     final var metricsRestController = new TopicJmxMetricsController(metricsService);
     final var advice = new JmxMetricsControllerAdvice(metricsService, properties);
 
-    final var topic = buildSampleTopic("sample_orders_topic");
-    final var idleTopic = buildSampleTopic("idle_topic");
+    final var topic = buildSampleTopic("sample_orders_topic", 2);
+    final var idleTopic = buildSampleTopic("idle_topic", 1);
     final var summary = new ClusterSummaryVO();
     summary.setTopicCount(2);
     summary.setPartitionCount(2);
@@ -113,6 +113,9 @@ final class JmxMetricsViewRenderingTest {
       .andReturn().getResponse().getContentAsString();
     assertThat(overviewHtml)
       .contains("sample_orders_topic")
+      .contains("Replicas")
+      .contains("text-warning font-weight-bold\" data-sort-value=\"1\"")
+      .contains("topic-numeric\" data-sort-value=\"2\">2</td>")
       .doesNotContain("Producer Message/Sec")
       .doesNotContain("data-default-sort-col");
 
@@ -170,7 +173,9 @@ final class JmxMetricsViewRenderingTest {
       .contains("Producer Message/Sec")
       .contains("Bytes In/Sec")
       .contains("Bytes Out/Sec")
-      .contains("data-default-sort-col=\"5\"")
+      .contains("Replicas")
+      .contains("text-warning font-weight-bold\" data-sort-value=\"1\"")
+      .contains("data-default-sort-col=\"6\"")
       .contains("1683.19")
       .contains("799k")
       .contains("811k")
@@ -267,10 +272,12 @@ final class JmxMetricsViewRenderingTest {
       .andExpect(status().isOk());
   }
 
-  private static TopicVO buildSampleTopic(String name) {
+  private static TopicVO buildSampleTopic(String name, int replicationFactor) {
     final var topic = new TopicVO(name);
     final var partition = new TopicPartitionVO(0);
-    partition.addReplica(new TopicPartitionVO.PartitionReplica(1, true, true, false));
+    for (int i = 1; i <= replicationFactor; i++) {
+      partition.addReplica(new TopicPartitionVO.PartitionReplica(i, true, i == 1, false));
+    }
     partition.setFirstOffset(0);
     partition.setSize(100);
     topic.setPartitions(Map.of(0, partition));

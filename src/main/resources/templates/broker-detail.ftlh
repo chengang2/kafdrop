@@ -50,7 +50,7 @@
         </tr>
         <tr>
             <td><i class="fa fa-trophy"></i>&nbsp;&nbsp;Controller</td>
-            <td><@template.yn broker.controller/></td>
+            <td><@template.yn (kraftQuorum??)?then(kraftQuorum.isBrokerController(broker.id, broker.controller), broker.controller)/></td>
         </tr>
         <tr>
             <td><i class="fa fa-database"></i>&nbsp;&nbsp;Number of topics</td>

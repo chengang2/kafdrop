@@ -59,3 +59,6 @@ jmx:
 
 consumers:
   cache-ttl-ms: ${CONSUMERS_CACHE_TTL_MS:10000}
+
+kraft:
+  quorum-cache-ttl-ms: ${KRAFT_QUORUM_CACHE_TTL_MS:10000}

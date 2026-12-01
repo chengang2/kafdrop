@@ -50,6 +50,7 @@
                 <td <#if clusterSummary.underReplicatedCount gt 0>class="warning"</#if>>${clusterSummary.underReplicatedCount}</td>
             </tr>
             <#include "includes/cluster-jmx-summary.ftlh">
+            <#include "includes/cluster-kraft-quorum.ftlh">
             </tbody>
         </table>
     </div>
@@ -90,7 +91,7 @@
                     <td>${b.host?if_exists}</td>
                     <td>${b.port?string}</td>
                     <td><#if b.rack??>${b.rack}<#else>-</#if></td>
-                    <td><@template.yn b.controller/></td>
+                    <td><@template.yn (kraftQuorum??)?then(kraftQuorum.isBrokerController(b.id, b.controller), b.controller)/></td>
                     <td>${(clusterSummary.getBrokerLeaderPartitionCount(b.id))!0}
                         (${(clusterSummary.getBrokerLeaderPartitionRatio(b.id))?string.percent})
                     </td>

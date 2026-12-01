@@ -1,7 +1,18 @@
 package kafdrop.metrics;
 
+import kafdrop.config.KafkaConfiguration;
 import kafdrop.model.BrokerVO;
 import kafdrop.service.KafkaMonitor;
+import org.apache.kafka.clients.admin.AdminClient;
+import org.apache.kafka.clients.admin.DescribeLogDirsOptions;
+import org.apache.kafka.clients.admin.DescribeLogDirsResult;
+import org.apache.kafka.clients.admin.LogDirDescription;
+import org.apache.kafka.clients.admin.ReplicaInfo;
+import org.apache.kafka.common.KafkaFuture;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.errors.KafkaStorageException;
+import org.apache.kafka.common.errors.UnsupportedVersionException;
+import org.apache.kafka.common.internals.KafkaFutureImpl;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 
@@ -72,7 +83,11 @@ final class TopicJmxMetricsServiceTest {
     );
     when(jmxClient.collect("10.0.0.3", 9999)).thenThrow(new IOException("Connection refused"));
 
-    final var service = new TopicJmxMetricsService(kafkaMonitor, jmxClient, props, FIXED_CLOCK);
+    final BrokerDiskSizeSource diskSizeSource = brokerIds -> Map.of(
+      1, 1536L * 1024L * 1024L,
+      2, 512L * 1024L * 1024L
+    );
+    final var service = new TopicJmxMetricsService(kafkaMonitor, jmxClient, diskSizeSource, props, FIXED_CLOCK);
     final var snapshot = service.pollOnce();
 
     assertTrue(snapshot.isEnabled());
@@ -102,6 +117,16 @@ final class TopicJmxMetricsServiceTest {
     assertNotNull(idle);
     assertEquals(0.0, idle.getMessagesInPerSec().getOneMinuteRate());
 
+    // Per-broker metrics and disk sizes are preserved independently
+    assertNotNull(snapshot.getMetricsForBroker(1));
+    assertEquals(600.0, snapshot.getMetricsForBroker(1).getMessagesInPerSec().getOneMinuteRate());
+    assertNotNull(snapshot.getMetricsForBroker(2));
+    assertEquals(1000.0, snapshot.getMetricsForBroker(2).getMessagesInPerSec().getOneMinuteRate());
+    assertNull(snapshot.getMetricsForBroker(3));
+    assertEquals("1.5 GB", snapshot.getFormattedBrokerLogSize(1));
+    assertEquals("512 MB", snapshot.getFormattedBrokerLogSize(2));
+    assertEquals("-", snapshot.getFormattedBrokerLogSize(3));
+
     verify(jmxClient).evictUnusedEndpoints(Set.of("10.0.0.1:9999", "10.0.0.2:9999", "10.0.0.3:9999"));
   }
 
@@ -129,14 +154,43 @@ final class TopicJmxMetricsServiceTest {
   }
 
   @Test
+  void diskSizeSourceSumsNonFutureReplicasAndSkipsErroredDirs() {
+    final var adminClient = mock(AdminClient.class);
+    final var logDirsResult = mock(DescribeLogDirsResult.class);
+
+    final var goodDir = new LogDirDescription(null, Map.of(
+      new TopicPartition("orders", 0), new ReplicaInfo(1024L, 0L, false),
+      new TopicPartition("orders", 1), new ReplicaInfo(2048L, 0L, false),
+      new TopicPartition("orders", 2), new ReplicaInfo(9999L, 0L, true) // future replica ignored
+    ));
+    final var failedDir = new LogDirDescription(new KafkaStorageException("Offline dir"), Map.of());
+
+    when(logDirsResult.descriptions()).thenReturn(Map.of(
+      1, KafkaFuture.completedFuture(Map.of("/data/kafka-1", goodDir, "/data/kafka-bad", failedDir))
+    ));
+    when(adminClient.describeLogDirs(org.mockito.ArgumentMatchers.anyCollection(),
+      org.mockito.ArgumentMatchers.any(DescribeLogDirsOptions.class))).thenReturn(logDirsResult);
+
+    final var source = new KafkaBrokerDiskSizeSource(new KafkaConfiguration(), adminClient);
+    assertEquals(Map.of(1, 3072L), source.collectBrokerLogSizes(List.of(1)));
+
+    final var unsupportedFuture = new KafkaFutureImpl<Map<String, LogDirDescription>>();
+    unsupportedFuture.completeExceptionally(new UnsupportedVersionException("DescribeLogDirs"));
+    when(logDirsResult.descriptions()).thenReturn(Map.of(1, unsupportedFuture));
+    assertEquals(Map.of(), source.collectBrokerLogSizes(List.of(1)));
+  }
+
+  @Test
   void springComponentScanInstantiatesAllMetricsBeans() {
     try (var context = new AnnotationConfigApplicationContext()) {
+      context.registerBean(KafkaConfiguration.class, KafkaConfiguration::new);
       context.registerBean(KafkaMonitor.class, () -> mock(KafkaMonitor.class));
       context.scan("kafdrop.metrics");
       context.refresh();
 
       assertNotNull(context.getBean(JmxMetricsProperties.class));
       assertNotNull(context.getBean(RmiBrokerJmxClient.class));
+      assertNotNull(context.getBean(KafkaBrokerDiskSizeSource.class));
       assertNotNull(context.getBean(TopicJmxMetricsService.class));
       assertNotNull(context.getBean(JmxMetricsControllerAdvice.class));
       assertNotNull(context.getBean(TopicJmxMetricsController.class));

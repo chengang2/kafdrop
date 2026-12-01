@@ -54,4 +54,15 @@ public final class TopicJmxMetricsController {
     }
     return ResponseEntity.ok(metrics);
   }
+
+  @Operation(summary = "getBrokerMetrics", description = "Get cached JMX metrics for a specific broker")
+  @GetMapping("/brokers/{id}")
+  public ResponseEntity<TopicJmxMetrics> getBrokerMetrics(@PathVariable("id") int brokerId) {
+    final var snapshot = metricsService.getSnapshot();
+    final var metrics = snapshot.getMetricsForBroker(brokerId);
+    if (metrics == null) {
+      return ResponseEntity.noContent().build();
+    }
+    return ResponseEntity.ok(metrics);
+  }
 }

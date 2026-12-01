@@ -43,4 +43,17 @@ final class MetricRateFormatterTest {
     assertEquals("0.00", MetricRateFormatter.formatDecimal(0.0));
     assertEquals("17,623.19", MetricRateFormatter.formatExact(17_623.19));
   }
+
+  @Test
+  void formatsDiskBytesHumanReadably() {
+    assertEquals("-", MetricRateFormatter.formatBytes(-1L));
+    assertEquals("0 B", MetricRateFormatter.formatBytes(0L));
+    assertEquals("512 B", MetricRateFormatter.formatBytes(512L));
+    assertEquals("1 KB", MetricRateFormatter.formatBytes(1024L));
+    assertEquals("1.5 KB", MetricRateFormatter.formatBytes(1536L));
+    assertEquals("256 KB", MetricRateFormatter.formatBytes(256L * 1024L));
+    assertEquals("1.5 GB", MetricRateFormatter.formatBytes(1536L * 1024L * 1024L));
+    assertEquals("2 TB", MetricRateFormatter.formatBytes(2L * 1024L * 1024L * 1024L * 1024L));
+    assertEquals("1,024 B", MetricRateFormatter.formatExactBytes(1024L));
+  }
 }

@@ -58,6 +58,7 @@ public class TopicJmxMetricsService {
 
   private final KafkaMonitor kafkaMonitor;
   private final BrokerJmxClient brokerJmxClient;
+  private final BrokerDiskSizeSource diskSizeSource;
   private final JmxMetricsProperties properties;
   private final Clock clock;
 
@@ -70,16 +71,26 @@ public class TopicJmxMetricsService {
   @Autowired
   public TopicJmxMetricsService(KafkaMonitor kafkaMonitor,
                                 BrokerJmxClient brokerJmxClient,
+                                BrokerDiskSizeSource diskSizeSource,
                                 JmxMetricsProperties properties) {
-    this(kafkaMonitor, brokerJmxClient, properties, Clock.systemDefaultZone());
+    this(kafkaMonitor, brokerJmxClient, diskSizeSource, properties, Clock.systemDefaultZone());
   }
 
   TopicJmxMetricsService(KafkaMonitor kafkaMonitor,
                          BrokerJmxClient brokerJmxClient,
                          JmxMetricsProperties properties,
                          Clock clock) {
+    this(kafkaMonitor, brokerJmxClient, ignored -> Map.of(), properties, clock);
+  }
+
+  TopicJmxMetricsService(KafkaMonitor kafkaMonitor,
+                         BrokerJmxClient brokerJmxClient,
+                         BrokerDiskSizeSource diskSizeSource,
+                         JmxMetricsProperties properties,
+                         Clock clock) {
     this.kafkaMonitor = kafkaMonitor;
     this.brokerJmxClient = brokerJmxClient;
+    this.diskSizeSource = diskSizeSource;
     this.properties = properties;
     this.clock = clock;
     this.snapshotRef = new AtomicReference<>(
@@ -196,15 +207,20 @@ public class TopicJmxMetricsService {
     brokerJmxClient.evictUnusedEndpoints(activeEndpoints);
 
     final List<BrokerScrapeOutcome> outcomes = scrapeBrokers(brokerTargets);
+    final List<Integer> brokerIds = brokers.stream().map(BrokerVO::getId).toList();
+    final Map<Integer, Long> brokerLogSizes = diskSizeSource.collectBrokerLogSizes(brokerIds);
 
     TopicJmxMetrics clusterTotal = TopicJmxMetrics.ZERO;
     final var aggregatedTopics = new HashMap<String, TopicJmxMetrics>();
+    final var perBrokerMetrics = new HashMap<Integer, TopicJmxMetrics>(outcomes.size());
     final var statuses = new ArrayList<BrokerJmxStatus>(outcomes.size());
 
     for (var outcome : outcomes) {
       statuses.add(outcome.status);
       if (outcome.result != null) {
-        clusterTotal = clusterTotal.plus(outcome.result.getBrokerTotalMetrics());
+        final var brokerTotal = outcome.result.getBrokerTotalMetrics();
+        perBrokerMetrics.put(outcome.status.getBrokerId(), brokerTotal);
+        clusterTotal = clusterTotal.plus(brokerTotal);
         for (var entry : outcome.result.getPerTopicMetrics().entrySet()) {
           aggregatedTopics.merge(entry.getKey(), entry.getValue(), TopicJmxMetrics::plus);
         }
@@ -216,6 +232,8 @@ public class TopicJmxMetricsService {
       Instant.now(clock),
       clusterTotal,
       aggregatedTopics,
+      perBrokerMetrics,
+      brokerLogSizes,
       statuses,
       null
     );

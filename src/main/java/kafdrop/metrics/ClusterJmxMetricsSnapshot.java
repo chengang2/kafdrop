@@ -34,6 +34,8 @@ public final class ClusterJmxMetricsSnapshot {
   private final Instant lastUpdated;
   private final TopicJmxMetrics clusterMetrics;
   private final Map<String, TopicJmxMetrics> topicMetrics;
+  private final Map<Integer, TopicJmxMetrics> brokerMetrics;
+  private final Map<Integer, Long> brokerLogSizes;
   private final List<BrokerJmxStatus> brokerStatuses;
   private final String globalError;
 
@@ -43,10 +45,23 @@ public final class ClusterJmxMetricsSnapshot {
                                    Map<String, TopicJmxMetrics> topicMetrics,
                                    List<BrokerJmxStatus> brokerStatuses,
                                    String globalError) {
+    this(enabled, lastUpdated, clusterMetrics, topicMetrics, Map.of(), Map.of(), brokerStatuses, globalError);
+  }
+
+  public ClusterJmxMetricsSnapshot(boolean enabled,
+                                   Instant lastUpdated,
+                                   TopicJmxMetrics clusterMetrics,
+                                   Map<String, TopicJmxMetrics> topicMetrics,
+                                   Map<Integer, TopicJmxMetrics> brokerMetrics,
+                                   Map<Integer, Long> brokerLogSizes,
+                                   List<BrokerJmxStatus> brokerStatuses,
+                                   String globalError) {
     this.enabled = enabled;
     this.lastUpdated = lastUpdated;
     this.clusterMetrics = clusterMetrics != null ? clusterMetrics : TopicJmxMetrics.ZERO;
     this.topicMetrics = topicMetrics != null ? Collections.unmodifiableMap(topicMetrics) : Collections.emptyMap();
+    this.brokerMetrics = brokerMetrics != null ? Collections.unmodifiableMap(brokerMetrics) : Collections.emptyMap();
+    this.brokerLogSizes = brokerLogSizes != null ? Collections.unmodifiableMap(brokerLogSizes) : Collections.emptyMap();
     this.brokerStatuses = brokerStatuses != null ? List.copyOf(brokerStatuses) : List.of();
     this.globalError = globalError;
   }
@@ -77,6 +92,58 @@ public final class ClusterJmxMetricsSnapshot {
 
   public Map<String, TopicJmxMetrics> getTopicMetrics() {
     return topicMetrics;
+  }
+
+  public Map<Integer, TopicJmxMetrics> getBrokerMetrics() {
+    return brokerMetrics;
+  }
+
+  public Map<Integer, Long> getBrokerLogSizes() {
+    return brokerLogSizes;
+  }
+
+  /**
+   * Returns scraped JMX metrics for a single broker, or {@code null} if JMX is disabled
+   * or that broker could not be reached in the latest snapshot.
+   */
+  public TopicJmxMetrics getMetricsForBroker(int brokerId) {
+    if (!enabled) {
+      return null;
+    }
+    return brokerMetrics.get(brokerId);
+  }
+
+  public BrokerJmxStatus getStatusForBroker(int brokerId) {
+    for (var status : brokerStatuses) {
+      if (status.getBrokerId() == brokerId) {
+        return status;
+      }
+    }
+    return null;
+  }
+
+  public boolean isBrokerReachable(int brokerId) {
+    final var status = getStatusForBroker(brokerId);
+    return status != null && status.isReachable();
+  }
+
+  public Integer getBrokerJmxPort(int brokerId) {
+    final var status = getStatusForBroker(brokerId);
+    return status != null ? status.getJmxPort() : null;
+  }
+
+  public Long getBrokerLogSizeBytes(int brokerId) {
+    return brokerLogSizes.get(brokerId);
+  }
+
+  public String getFormattedBrokerLogSize(int brokerId) {
+    final Long bytes = brokerLogSizes.get(brokerId);
+    return bytes != null ? MetricRateFormatter.formatBytes(bytes) : "-";
+  }
+
+  public String getExactBrokerLogSize(int brokerId) {
+    final Long bytes = brokerLogSizes.get(brokerId);
+    return bytes != null ? MetricRateFormatter.formatExactBytes(bytes) : "-";
   }
 
   /**

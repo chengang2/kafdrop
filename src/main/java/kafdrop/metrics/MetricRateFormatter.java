@@ -87,4 +87,41 @@ public final class MetricRateFormatter {
   public static String formatExact(double rawValue) {
     return String.format(Locale.US, "%,.2f", sanitize(rawValue));
   }
+
+  /**
+   * Formats a disk byte count in human-readable binary units (e.g. {@code 0 B}, {@code 512 KB}, {@code 12.4 GB}).
+   */
+  public static String formatBytes(long bytes) {
+    if (bytes < 0L) {
+      return "-";
+    }
+    if (bytes < 1024L) {
+      return bytes + " B";
+    }
+    final String[] units = {"B", "KB", "MB", "GB", "TB", "PB"};
+    double value = bytes;
+    int unitIndex = 0;
+    while (value >= 1024.0 && unitIndex < units.length - 1) {
+      value /= 1024.0;
+      unitIndex++;
+    }
+    if (value >= 100.0) {
+      return Math.round(value) + " " + units[unitIndex];
+    }
+    final String oneDecimal = String.format(Locale.US, "%.1f", value);
+    final String trimmed = oneDecimal.endsWith(".0")
+      ? oneDecimal.substring(0, oneDecimal.length() - 2)
+      : oneDecimal;
+    return trimmed + " " + units[unitIndex];
+  }
+
+  /**
+   * Formats exact byte count with thousand separators for tooltips.
+   */
+  public static String formatExactBytes(long bytes) {
+    if (bytes < 0L) {
+      return "-";
+    }
+    return String.format(Locale.US, "%,d B", bytes);
+  }
 }

@@ -16,6 +16,7 @@
 
 package kafdrop.metrics;
 
+import kafdrop.controller.BrokerController;
 import kafdrop.controller.ClusterController;
 import kafdrop.controller.TopicController;
 import org.springframework.ui.Model;
@@ -24,10 +25,10 @@ import org.springframework.web.bind.annotation.ModelAttribute;
 import org.springframework.web.bind.annotation.PathVariable;
 
 /**
- * Injects cached JMX topic metrics into Kafdrop's cluster overview and topic detail views
- * without requiring intrusive modifications to upstream controller classes.
+ * Injects cached JMX topic and broker metrics into Kafdrop's cluster overview, topic detail,
+ * and broker detail views without requiring intrusive modifications to upstream controller classes.
  */
-@ControllerAdvice(assignableTypes = {ClusterController.class, TopicController.class})
+@ControllerAdvice(assignableTypes = {ClusterController.class, TopicController.class, BrokerController.class})
 public final class JmxMetricsControllerAdvice {
   private final TopicJmxMetricsService metricsService;
   private final JmxMetricsProperties properties;
@@ -38,13 +39,21 @@ public final class JmxMetricsControllerAdvice {
   }
 
   @ModelAttribute
-  public void populateJmxMetrics(@PathVariable(value = "name", required = false) String topicName, Model model) {
+  public void populateJmxMetrics(@PathVariable(value = "name", required = false) String topicName,
+                                 @PathVariable(value = "id", required = false) Integer brokerId,
+                                 Model model) {
     final var snapshot = metricsService.getSnapshot();
     model.addAttribute("jmxMetricsEnabled", snapshot.isEnabled());
     model.addAttribute("jmxMetricsSnapshot", snapshot);
     model.addAttribute("jmxDefaultSortByMessageRate", properties.isDefaultSortByMessageRate());
     if (topicName != null) {
       model.addAttribute("topicMetrics", snapshot.getMetricsForTopic(topicName));
+    }
+    if (brokerId != null) {
+      model.addAttribute("brokerMetrics", snapshot.getMetricsForBroker(brokerId));
+      model.addAttribute("brokerJmxStatus", snapshot.getStatusForBroker(brokerId));
+      model.addAttribute("brokerLogSize", snapshot.getFormattedBrokerLogSize(brokerId));
+      model.addAttribute("brokerLogSizeExact", snapshot.getExactBrokerLogSize(brokerId));
     }
   }
 }

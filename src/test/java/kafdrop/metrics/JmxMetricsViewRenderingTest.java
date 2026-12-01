@@ -3,6 +3,7 @@ package kafdrop.metrics;
 import freemarker.template.TemplateExceptionHandler;
 import kafdrop.config.KafkaConfiguration;
 import kafdrop.config.MessageFormatConfiguration;
+import kafdrop.controller.BrokerController;
 import kafdrop.controller.ClusterController;
 import kafdrop.controller.TopicController;
 import kafdrop.model.BrokerVO;
@@ -55,6 +56,7 @@ final class JmxMetricsViewRenderingTest {
     when(buildInfoProvider.stream()).thenReturn(Stream.empty());
 
     final var clusterController = new ClusterController(kafkaConfig, kafkaMonitor, buildInfoProvider, true);
+    final var brokerController = new BrokerController(kafkaMonitor);
     final var formatProps = new MessageFormatConfiguration.MessageFormatProperties();
     formatProps.setFormat(MessageFormat.DEFAULT);
     formatProps.setKeyFormat(MessageFormat.DEFAULT);
@@ -70,7 +72,9 @@ final class JmxMetricsViewRenderingTest {
     summary.setPreferredReplicaPercent(1.0);
     summary.setUnderReplicatedCount(0);
 
-    when(kafkaMonitor.getBrokers()).thenReturn(List.of(new BrokerVO(1, "10.0.0.1", 9092, null, false)));
+    final var broker1 = new BrokerVO(1, "10.0.0.1", 9092, null, false);
+    when(kafkaMonitor.getBrokers()).thenReturn(List.of(broker1));
+    when(kafkaMonitor.getBroker(1)).thenReturn(Optional.of(broker1));
     when(kafkaMonitor.getTopics()).thenReturn(List.of(idleTopic, topic));
     when(kafkaMonitor.getClusterSummary(any())).thenReturn(summary);
     when(kafkaMonitor.getTopic("sample_orders_topic")).thenReturn(Optional.of(topic));
@@ -94,7 +98,7 @@ final class JmxMetricsViewRenderingTest {
     viewResolver.setExposeSpringMacroHelpers(true);
 
     mockMvc = MockMvcBuilders
-      .standaloneSetup(clusterController, topicController, metricsRestController)
+      .standaloneSetup(clusterController, brokerController, topicController, metricsRestController)
       .setControllerAdvice(advice)
       .setViewResolvers(viewResolver)
       .build();
@@ -118,6 +122,14 @@ final class JmxMetricsViewRenderingTest {
     assertThat(detailHtml)
       .contains("Topic: sample_orders_topic")
       .doesNotContain("id=\"topic-metrics\"");
+
+    final String brokerHtml = mockMvc.perform(get("/broker/1"))
+      .andExpect(status().isOk())
+      .andReturn().getResponse().getContentAsString();
+    assertThat(brokerHtml)
+      .contains("Broker ID: 1")
+      .doesNotContain("id=\"broker-metrics\"")
+      .doesNotContain("JMX Port");
   }
 
   @Test
@@ -136,6 +148,8 @@ final class JmxMetricsViewRenderingTest {
       Instant.parse("2026-11-30T12:00:00Z"),
       sampleMetrics,
       Map.of("sample_orders_topic", sampleMetrics),
+      Map.of(1, sampleMetrics),
+      Map.of(1, 1536L * 1024L * 1024L),
       List.of(BrokerJmxStatus.reachable(1, "10.0.0.1", 9999)),
       null
     );
@@ -145,6 +159,11 @@ final class JmxMetricsViewRenderingTest {
       .andExpect(status().isOk())
       .andReturn().getResponse().getContentAsString();
     assertThat(overviewHtml)
+      .contains("JMX Port")
+      .contains("Messages In/Sec")
+      .contains("Size")
+      .contains("9999")
+      .contains("1.5 GB")
       .contains("Producer Message/Sec")
       .contains("Bytes In/Sec")
       .contains("Bytes Out/Sec")
@@ -153,6 +172,25 @@ final class JmxMetricsViewRenderingTest {
       .contains("799k")
       .contains("811k")
       .contains("1/1 brokers reachable");
+
+    final String brokerHtml = mockMvc.perform(get("/broker/1"))
+      .andExpect(status().isOk())
+      .andReturn().getResponse().getContentAsString();
+    assertThat(brokerHtml)
+      .contains("id=\"broker-metrics\"")
+      .contains("JMX Port")
+      .contains("9999")
+      .contains("Log size")
+      .contains("1.5 GB")
+      .contains("Messages in /sec")
+      .contains("Bytes in /sec")
+      .contains("Bytes out /sec")
+      .contains("Bytes rejected /sec")
+      .contains("Failed fetch request /sec")
+      .contains("Failed produce request /sec")
+      .contains("3k")
+      .contains("1.4m")
+      .contains("2.3m");
 
     final String detailHtml = mockMvc.perform(get("/topic/sample_orders_topic"))
       .andExpect(status().isOk())
@@ -174,11 +212,16 @@ final class JmxMetricsViewRenderingTest {
       .andExpect(status().isOk())
       .andExpect(jsonPath("$.enabled").value(true))
       .andExpect(jsonPath("$.reachableBrokerCount").value(1))
-      .andExpect(jsonPath("$.topicMetrics.sample_orders_topic.messagesInPerSec.oneMinuteRate").value(1683.19));
+      .andExpect(jsonPath("$.topicMetrics.sample_orders_topic.messagesInPerSec.oneMinuteRate").value(1683.19))
+      .andExpect(jsonPath("$.brokerLogSizes.1").value(1536L * 1024L * 1024L));
 
     mockMvc.perform(get("/metrics/topics/sample_orders_topic"))
       .andExpect(status().isOk())
       .andExpect(jsonPath("$.bytesInPerSec.formattedOneMinuteRate").value("799k"));
+
+    mockMvc.perform(get("/metrics/brokers/1"))
+      .andExpect(status().isOk())
+      .andExpect(jsonPath("$.bytesOutPerSec.formattedOneMinuteRate").value("811k"));
   }
 
   @Test
@@ -203,6 +246,13 @@ final class JmxMetricsViewRenderingTest {
       .andReturn().getResponse().getContentAsString();
     assertThat(detailHtml)
       .contains("Unable to collect JMX metrics from any broker")
+      .contains("10.0.0.1:9999");
+
+    final String brokerHtml = mockMvc.perform(get("/broker/1"))
+      .andExpect(status().isOk())
+      .andReturn().getResponse().getContentAsString();
+    assertThat(brokerHtml)
+      .contains("Unable to collect JMX metrics from broker 1")
       .contains("10.0.0.1:9999");
   }
 

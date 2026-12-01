@@ -72,16 +72,47 @@
                         <i class="fa fa-question-circle"></i>
                     </a>
                 </th>
+                <#if (jmxMetricsEnabled!false)>
+                    <th><i class="fa fa-plug"></i>&nbsp;&nbsp;JMX Port</th>
+                    <th class="text-right">
+                        Messages In/Sec
+                        <a title="1-minute incoming message rate on this broker (JMX MessagesInPerSec)"
+                           data-toggle="tooltip" data-placement="top" href="#">
+                            <i class="fa fa-question-circle"></i>
+                        </a>
+                    </th>
+                    <th class="text-right">
+                        Bytes In/Sec
+                        <a title="1-minute incoming byte rate on this broker (JMX BytesInPerSec)"
+                           data-toggle="tooltip" data-placement="top" href="#">
+                            <i class="fa fa-question-circle"></i>
+                        </a>
+                    </th>
+                    <th class="text-right">
+                        Bytes Out/Sec
+                        <a title="1-minute outgoing byte rate on this broker (JMX BytesOutPerSec)"
+                           data-toggle="tooltip" data-placement="top" href="#">
+                            <i class="fa fa-question-circle"></i>
+                        </a>
+                    </th>
+                    <th class="text-right">
+                        Size
+                        <a title="Total log disk size across all replicas on this broker (DescribeLogDirs)"
+                           data-toggle="tooltip" data-placement="top" href="#">
+                            <i class="fa fa-question-circle"></i>
+                        </a>
+                    </th>
+                </#if>
             </tr>
             </thead>
             <tbody>
             <#if brokers?size == 0>
                 <tr>
-                    <td class="danger text-danger" colspan="8"><i class="fa fa-warning"></i> No brokers available</td>
+                    <td class="danger text-danger" colspan="${(jmxMetricsEnabled!false)?then(11, 8)}"><i class="fa fa-warning"></i> No brokers available</td>
                 </tr>
             <#elseif missingBrokerIds?size gt 0>
                 <tr>
-                    <td class="danger text-danger" colspan="8"><i class="fa fa-warning"></i> Missing
+                    <td class="danger text-danger" colspan="${(jmxMetricsEnabled!false)?then(11, 8)}"><i class="fa fa-warning"></i> Missing
                         brokers: <#list missingBrokerIds as b>${b}<#if b_has_next>, </#if></#list></td>
                 </tr>
             </#if>
@@ -95,6 +126,31 @@
                     <td>${(clusterSummary.getBrokerLeaderPartitionCount(b.id))!0}
                         (${(clusterSummary.getBrokerLeaderPartitionRatio(b.id))?string.percent})
                     </td>
+                    <#if (jmxMetricsEnabled!false)>
+                        <#if jmxMetricsSnapshot?? && (jmxMetricsSnapshot.getStatusForBroker(b.id))??>
+                            <#assign bStatus = jmxMetricsSnapshot.getStatusForBroker(b.id)>
+                            <td <#if !bStatus.isReachable()>class="warning" title="${bStatus.errorMessage!'unreachable'}"</#if>>
+                                <#if bStatus.jmxPort??>${bStatus.jmxPort?string}<#else>-</#if>
+                            </td>
+                        <#else>
+                            <td class="text-muted">-</td>
+                        </#if>
+                        <#if jmxMetricsSnapshot?? && (jmxMetricsSnapshot.getMetricsForBroker(b.id))??>
+                            <#assign bm = jmxMetricsSnapshot.getMetricsForBroker(b.id)>
+                            <td class="text-right" title="${bm.messagesInPerSec.tooltip}">${bm.messagesInPerSec.formattedOneMinuteDecimal}</td>
+                            <td class="text-right" title="${bm.bytesInPerSec.tooltip}">${bm.bytesInPerSec.formattedOneMinuteRate}</td>
+                            <td class="text-right" title="${bm.bytesOutPerSec.tooltip}">${bm.bytesOutPerSec.formattedOneMinuteRate}</td>
+                        <#else>
+                            <td class="text-right text-muted">-</td>
+                            <td class="text-right text-muted">-</td>
+                            <td class="text-right text-muted">-</td>
+                        </#if>
+                        <#if jmxMetricsSnapshot??>
+                            <td class="text-right" title="${jmxMetricsSnapshot.getExactBrokerLogSize(b.id)}">${jmxMetricsSnapshot.getFormattedBrokerLogSize(b.id)}</td>
+                        <#else>
+                            <td class="text-right text-muted">-</td>
+                        </#if>
+                    </#if>
                 </tr>
             </#list>
             </tbody>

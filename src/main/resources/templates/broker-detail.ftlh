@@ -65,9 +65,23 @@
             <td><i class="fa fa-pie-chart"></i>&nbsp;&nbsp;Number of partitions</td>
             <td>${partitionCount}</td>
         </tr>
+        <#if (jmxMetricsEnabled!false)>
+            <tr>
+                <td><i class="fa fa-plug"></i>&nbsp;&nbsp;JMX Port</td>
+                <td <#if brokerJmxStatus?? && !brokerJmxStatus.isReachable()>class="warning" title="${brokerJmxStatus.errorMessage!'unreachable'}"</#if>>
+                    <#if brokerJmxStatus?? && brokerJmxStatus.jmxPort??>${brokerJmxStatus.jmxPort?string}<#else>-</#if>
+                </td>
+            </tr>
+            <tr>
+                <td><i class="fa fa-hdd-o"></i>&nbsp;&nbsp;Log size</td>
+                <td title="${brokerLogSizeExact!'-'}">${brokerLogSize!'-'}</td>
+            </tr>
+        </#if>
         </tbody>
     </table>
 </div>
+
+<#include "includes/broker-metrics.ftlh">
 
 <div>
     <h3>Topic Detail</h3>

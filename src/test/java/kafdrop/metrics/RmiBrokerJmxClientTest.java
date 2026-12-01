@@ -47,6 +47,9 @@ final class RmiBrokerJmxClientTest {
     final int port = findFreePort();
     mBeanServer = MBeanServerFactory.createMBeanServer("kafka-test");
 
+    // Broker app-info MBean exposing exact Kafka broker version
+    mBeanServer.registerMBean(new TestAppInfo("3.7.0"), new ObjectName("kafka.server:type=app-info,id=1"));
+
     // Broker-wide total MBeans (no topic key)
     registerMeter(mBeanServer, "kafka.server:type=BrokerTopicMetrics,name=MessagesInPerSec", 5000, 3200, 3100, 3000);
     registerMeter(mBeanServer, "kafka.server:type=BrokerTopicMetrics,name=BytesInPerSec", 2_000_000, 1_500_000, 1_400_000, 1_300_000);
@@ -76,6 +79,7 @@ final class RmiBrokerJmxClientTest {
 
     final var result = client.collect("127.0.0.1", port);
 
+    assertEquals("3.7.0", result.getKafkaVersion());
     assertEquals(3200.0, result.getBrokerTotalMetrics().getMessagesInPerSec().getOneMinuteRate());
     assertEquals(1_500_000.0, result.getBrokerTotalMetrics().getBytesInPerSec().getOneMinuteRate());
 
@@ -262,6 +266,23 @@ final class RmiBrokerJmxClientTest {
     @Override
     public double getFifteenMinuteRate() {
       return fifteenMinuteRate;
+    }
+  }
+
+  public interface TestAppInfoMBean {
+    String getVersion();
+  }
+
+  public static final class TestAppInfo implements TestAppInfoMBean {
+    private final String version;
+
+    TestAppInfo(String version) {
+      this.version = version;
+    }
+
+    @Override
+    public String getVersion() {
+      return version;
     }
   }
 }

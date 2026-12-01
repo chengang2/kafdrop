@@ -47,6 +47,7 @@ public class RmiBrokerJmxClient implements BrokerJmxClient {
   private static final Logger LOG = LoggerFactory.getLogger(RmiBrokerJmxClient.class);
 
   static final String BROKER_TOPIC_METRICS_QUERY = "kafka.server:type=BrokerTopicMetrics,*";
+  static final String APP_INFO_QUERY = "kafka.server:type=app-info,*";
 
   static final Set<String> TRACKED_METRICS = Set.of(
     "MessagesInPerSec",
@@ -64,7 +65,8 @@ public class RmiBrokerJmxClient implements BrokerJmxClient {
     "FifteenMinuteRate"
   };
 
-  private static final ObjectName QUERY_OBJECT_NAME = createQueryObjectName();
+  private static final ObjectName QUERY_OBJECT_NAME = createObjectName(BROKER_TOPIC_METRICS_QUERY);
+  private static final ObjectName APP_INFO_OBJECT_NAME = createObjectName(APP_INFO_QUERY);
 
   private final JmxMetricsProperties properties;
   private final ConcurrentHashMap<String, JMXConnector> connectorCache = new ConcurrentHashMap<>();
@@ -73,11 +75,11 @@ public class RmiBrokerJmxClient implements BrokerJmxClient {
     this.properties = properties;
   }
 
-  private static ObjectName createQueryObjectName() {
+  private static ObjectName createObjectName(String pattern) {
     try {
-      return new ObjectName(BROKER_TOPIC_METRICS_QUERY);
+      return new ObjectName(pattern);
     } catch (MalformedObjectNameException e) {
-      throw new IllegalStateException("Invalid JMX ObjectName pattern: " + BROKER_TOPIC_METRICS_QUERY, e);
+      throw new IllegalStateException("Invalid JMX ObjectName pattern: " + pattern, e);
     }
   }
 
@@ -168,7 +170,33 @@ public class RmiBrokerJmxClient implements BrokerJmxClient {
     }
 
     final var brokerTotal = hasBrokerTotal ? brokerTotalBuilder.build() : summedTopics;
-    return new BrokerMetricsResult(brokerTotal, perTopicMetrics);
+    final String kafkaVersion = readKafkaVersion(connection);
+    return new BrokerMetricsResult(brokerTotal, perTopicMetrics, kafkaVersion);
+  }
+
+  private static String readKafkaVersion(MBeanServerConnection connection) {
+    try {
+      final Set<ObjectName> appInfoNames = connection.queryNames(APP_INFO_OBJECT_NAME, null);
+      if (appInfoNames == null || appInfoNames.isEmpty()) {
+        return null;
+      }
+      for (var objectName : appInfoNames) {
+        try {
+          final Object raw = connection.getAttribute(objectName, "Version");
+          if (raw != null) {
+            final String version = raw.toString().trim();
+            if (!version.isEmpty() && !"unknown".equalsIgnoreCase(version)) {
+              return version;
+            }
+          }
+        } catch (Exception ex) {
+          LOG.debug("Unable to read Version attribute from {}: {}", objectName, ex.getMessage());
+        }
+      }
+    } catch (Exception ex) {
+      LOG.debug("Unable to query Kafka app-info MBean for broker version: {}", ex.getMessage());
+    }
+    return null;
   }
 
   private static MeterRates readMeterRates(MBeanServerConnection connection, ObjectName objectName)

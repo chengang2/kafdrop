@@ -62,3 +62,6 @@ consumers:
 
 kraft:
   quorum-cache-ttl-ms: ${KRAFT_QUORUM_CACHE_TTL_MS:10000}
+
+cluster-version:
+  cache-ttl-ms: ${CLUSTER_VERSION_CACHE_TTL_MS:60000}

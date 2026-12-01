@@ -36,17 +36,37 @@ public interface BrokerJmxClient {
   }
 
   /**
-   * Scraped metrics from one Kafka broker: broker-wide totals and per-topic breakdowns.
+   * Scraped metrics from one Kafka broker: broker-wide totals, per-topic breakdowns,
+   * and optional exact Kafka broker version from {@code kafka.server:type=app-info,*}.
    */
   final class BrokerMetricsResult {
     private final TopicJmxMetrics brokerTotalMetrics;
     private final Map<String, TopicJmxMetrics> perTopicMetrics;
+    private final String kafkaVersion;
 
     public BrokerMetricsResult(TopicJmxMetrics brokerTotalMetrics, Map<String, TopicJmxMetrics> perTopicMetrics) {
+      this(brokerTotalMetrics, perTopicMetrics, null);
+    }
+
+    public BrokerMetricsResult(TopicJmxMetrics brokerTotalMetrics,
+                               Map<String, TopicJmxMetrics> perTopicMetrics,
+                               String kafkaVersion) {
       this.brokerTotalMetrics = brokerTotalMetrics != null ? brokerTotalMetrics : TopicJmxMetrics.ZERO;
       this.perTopicMetrics = perTopicMetrics != null
         ? Collections.unmodifiableMap(perTopicMetrics)
         : Collections.emptyMap();
+      this.kafkaVersion = normalizeVersion(kafkaVersion);
+    }
+
+    private static String normalizeVersion(String raw) {
+      if (raw == null) {
+        return null;
+      }
+      final String trimmed = raw.trim();
+      if (trimmed.isEmpty() || "unknown".equalsIgnoreCase(trimmed)) {
+        return null;
+      }
+      return trimmed;
     }
 
     public TopicJmxMetrics getBrokerTotalMetrics() {
@@ -55,6 +75,10 @@ public interface BrokerJmxClient {
 
     public Map<String, TopicJmxMetrics> getPerTopicMetrics() {
       return perTopicMetrics;
+    }
+
+    public String getKafkaVersion() {
+      return kafkaVersion;
     }
   }
 }

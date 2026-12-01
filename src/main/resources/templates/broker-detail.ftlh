@@ -52,6 +52,12 @@
             <td><i class="fa fa-trophy"></i>&nbsp;&nbsp;Controller</td>
             <td><@template.yn (kraftQuorum??)?then(kraftQuorum.isBrokerController(broker.id, broker.controller), broker.controller)/></td>
         </tr>
+        <#if clusterVersion?? && (clusterVersion.getVersionForBroker(broker.id))??>
+            <tr>
+                <td><i class="fa fa-tag"></i>&nbsp;&nbsp;Kafka version</td>
+                <td>${clusterVersion.getVersionForBroker(broker.id)}</td>
+            </tr>
+        </#if>
         <tr>
             <td><i class="fa fa-database"></i>&nbsp;&nbsp;Number of topics</td>
             <td>${topics?size}</td>

@@ -76,10 +76,10 @@ final class TopicJmxMetricsServiceTest {
       .build();
 
     when(jmxClient.collect("10.0.0.1", 9999)).thenReturn(
-      new BrokerJmxClient.BrokerMetricsResult(b1Topic, Map.of("orders", b1Topic))
+      new BrokerJmxClient.BrokerMetricsResult(b1Topic, Map.of("orders", b1Topic), "3.7.0")
     );
     when(jmxClient.collect("10.0.0.2", 9999)).thenReturn(
-      new BrokerJmxClient.BrokerMetricsResult(b2Topic, Map.of("orders", b2Topic))
+      new BrokerJmxClient.BrokerMetricsResult(b2Topic, Map.of("orders", b2Topic), "3.7.0")
     );
     when(jmxClient.collect("10.0.0.3", 9999)).thenThrow(new IOException("Connection refused"));
 
@@ -126,6 +126,9 @@ final class TopicJmxMetricsServiceTest {
     assertEquals("1.5 GB", snapshot.getFormattedBrokerLogSize(1));
     assertEquals("512 MB", snapshot.getFormattedBrokerLogSize(2));
     assertEquals("-", snapshot.getFormattedBrokerLogSize(3));
+    assertEquals("3.7.0", snapshot.getVersionForBroker(1));
+    assertEquals("3.7.0", snapshot.getVersionForBroker(2));
+    assertNull(snapshot.getVersionForBroker(3));
 
     verify(jmxClient).evictUnusedEndpoints(Set.of("10.0.0.1:9999", "10.0.0.2:9999", "10.0.0.3:9999"));
   }

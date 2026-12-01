@@ -17,11 +17,37 @@
 package kafdrop.metrics;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.Map;
 
 /**
- * Abstraction for collecting total log directory disk size (bytes) per Kafka broker.
+ * Abstraction for collecting real log directory disk sizes (bytes) per broker and per topic.
  */
+@FunctionalInterface
 public interface BrokerDiskSizeSource {
   Map<Integer, Long> collectBrokerLogSizes(Collection<Integer> brokerIds);
+
+  default LogDirSizes collectLogSizes(Collection<Integer> brokerIds) {
+    return new LogDirSizes(collectBrokerLogSizes(brokerIds), Map.of());
+  }
+
+  final class LogDirSizes {
+    public static final LogDirSizes EMPTY = new LogDirSizes(Map.of(), Map.of());
+
+    private final Map<Integer, Long> brokerLogSizes;
+    private final Map<String, Long> topicLogSizes;
+
+    public LogDirSizes(Map<Integer, Long> brokerLogSizes, Map<String, Long> topicLogSizes) {
+      this.brokerLogSizes = brokerLogSizes != null ? Collections.unmodifiableMap(brokerLogSizes) : Map.of();
+      this.topicLogSizes = topicLogSizes != null ? Collections.unmodifiableMap(topicLogSizes) : Map.of();
+    }
+
+    public Map<Integer, Long> getBrokerLogSizes() {
+      return brokerLogSizes;
+    }
+
+    public Map<String, Long> getTopicLogSizes() {
+      return topicLogSizes;
+    }
+  }
 }

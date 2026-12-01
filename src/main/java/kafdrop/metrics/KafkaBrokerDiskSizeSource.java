@@ -83,11 +83,17 @@ public class KafkaBrokerDiskSizeSource implements BrokerDiskSizeSource {
 
   @Override
   public Map<Integer, Long> collectBrokerLogSizes(Collection<Integer> brokerIds) {
+    return collectLogSizes(brokerIds).getBrokerLogSizes();
+  }
+
+  @Override
+  public LogDirSizes collectLogSizes(Collection<Integer> brokerIds) {
     if (permanentlyUnsupported || brokerIds == null || brokerIds.isEmpty()) {
-      return Map.of();
+      return LogDirSizes.EMPTY;
     }
 
-    final var sizes = new HashMap<Integer, Long>(brokerIds.size());
+    final var brokerSizes = new HashMap<Integer, Long>(brokerIds.size());
+    final var topicSizes = new HashMap<String, Long>();
     try {
       final var options = new DescribeLogDirsOptions().timeoutMs(RPC_TIMEOUT_MS);
       final var descriptions = getAdminClient().describeLogDirs(brokerIds, options).descriptions();
@@ -103,27 +109,32 @@ public class KafkaBrokerDiskSizeSource implements BrokerDiskSizeSource {
                 continue;
               }
               hasValidDir = true;
-              for (ReplicaInfo replica : dir.replicaInfos().values()) {
-                if (replica != null && !replica.isFuture() && replica.size() > 0L) {
+              for (var replicaEntry : dir.replicaInfos().entrySet()) {
+                final ReplicaInfo replica = replicaEntry.getValue();
+                if (replica != null && !replica.isFuture() && replica.size() >= 0L) {
                   brokerBytes += replica.size();
+                  final var tp = replicaEntry.getKey();
+                  if (tp != null && tp.topic() != null) {
+                    topicSizes.merge(tp.topic(), replica.size(), Long::sum);
+                  }
                 }
               }
             }
             if (hasValidDir) {
-              sizes.put(brokerId, brokerBytes);
+              brokerSizes.put(brokerId, brokerBytes);
             }
           }
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
-          return sizes;
+          return new LogDirSizes(brokerSizes, topicSizes);
         } catch (TimeoutException e) {
           logErrorOnce("Timed out describing log dirs for broker " + brokerId);
         } catch (ExecutionException e) {
           final Throwable cause = e.getCause() != null ? e.getCause() : e;
           if (cause instanceof UnsupportedVersionException) {
             permanentlyUnsupported = true;
-            LOG.info("Broker {} does not support DescribeLogDirs; broker disk size display will be omitted", brokerId);
-            return Map.of();
+            LOG.info("Broker {} does not support DescribeLogDirs; broker and topic disk size display will be omitted", brokerId);
+            return LogDirSizes.EMPTY;
           }
           if (cause instanceof ClusterAuthorizationException) {
             logErrorOnce("Not authorized to describe log dirs (" + cause.getMessage() + ")");
@@ -132,13 +143,13 @@ public class KafkaBrokerDiskSizeSource implements BrokerDiskSizeSource {
           }
         }
       }
-      if (!sizes.isEmpty() && errorLogged) {
+      if (!brokerSizes.isEmpty() && errorLogged) {
         errorLogged = false;
       }
     } catch (RuntimeException ex) {
       logErrorOnce("Error querying broker log dirs: " + ex.getMessage());
     }
-    return sizes;
+    return new LogDirSizes(brokerSizes, topicSizes);
   }
 
   private void logErrorOnce(String message) {

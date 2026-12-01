@@ -83,10 +83,20 @@ final class TopicJmxMetricsServiceTest {
     );
     when(jmxClient.collect("10.0.0.3", 9999)).thenThrow(new IOException("Connection refused"));
 
-    final BrokerDiskSizeSource diskSizeSource = brokerIds -> Map.of(
-      1, 1536L * 1024L * 1024L,
-      2, 512L * 1024L * 1024L
-    );
+    final BrokerDiskSizeSource diskSizeSource = new BrokerDiskSizeSource() {
+      @Override
+      public Map<Integer, Long> collectBrokerLogSizes(java.util.Collection<Integer> brokerIds) {
+        return Map.of(1, 1536L * 1024L * 1024L, 2, 512L * 1024L * 1024L);
+      }
+
+      @Override
+      public LogDirSizes collectLogSizes(java.util.Collection<Integer> brokerIds) {
+        return new LogDirSizes(
+          Map.of(1, 1536L * 1024L * 1024L, 2, 512L * 1024L * 1024L),
+          Map.of("orders", 2L * 1024L * 1024L * 1024L, "idle-topic", 0L)
+        );
+      }
+    };
     final var service = new TopicJmxMetricsService(kafkaMonitor, jmxClient, diskSizeSource, props, FIXED_CLOCK);
     final var snapshot = service.pollOnce();
 
@@ -126,6 +136,9 @@ final class TopicJmxMetricsServiceTest {
     assertEquals("1.5 GB", snapshot.getFormattedBrokerLogSize(1));
     assertEquals("512 MB", snapshot.getFormattedBrokerLogSize(2));
     assertEquals("-", snapshot.getFormattedBrokerLogSize(3));
+    assertEquals("2 GB", snapshot.getFormattedTopicLogSize("orders"));
+    assertEquals("0 B", snapshot.getFormattedTopicLogSize("idle-topic"));
+    assertEquals("-", snapshot.getFormattedTopicLogSize("missing-topic"));
     assertEquals("3.7.0", snapshot.getVersionForBroker(1));
     assertEquals("3.7.0", snapshot.getVersionForBroker(2));
     assertNull(snapshot.getVersionForBroker(3));
@@ -164,6 +177,7 @@ final class TopicJmxMetricsServiceTest {
     final var goodDir = new LogDirDescription(null, Map.of(
       new TopicPartition("orders", 0), new ReplicaInfo(1024L, 0L, false),
       new TopicPartition("orders", 1), new ReplicaInfo(2048L, 0L, false),
+      new TopicPartition("empty_topic", 0), new ReplicaInfo(0L, 0L, false),
       new TopicPartition("orders", 2), new ReplicaInfo(9999L, 0L, true) // future replica ignored
     ));
     final var failedDir = new LogDirDescription(new KafkaStorageException("Offline dir"), Map.of());
@@ -175,12 +189,16 @@ final class TopicJmxMetricsServiceTest {
       org.mockito.ArgumentMatchers.any(DescribeLogDirsOptions.class))).thenReturn(logDirsResult);
 
     final var source = new KafkaBrokerDiskSizeSource(new KafkaConfiguration(), adminClient);
-    assertEquals(Map.of(1, 3072L), source.collectBrokerLogSizes(List.of(1)));
+    final var sizes = source.collectLogSizes(List.of(1));
+    assertEquals(Map.of(1, 3072L), sizes.getBrokerLogSizes());
+    assertEquals(Map.of("orders", 3072L, "empty_topic", 0L), sizes.getTopicLogSizes());
 
     final var unsupportedFuture = new KafkaFutureImpl<Map<String, LogDirDescription>>();
     unsupportedFuture.completeExceptionally(new UnsupportedVersionException("DescribeLogDirs"));
     when(logDirsResult.descriptions()).thenReturn(Map.of(1, unsupportedFuture));
-    assertEquals(Map.of(), source.collectBrokerLogSizes(List.of(1)));
+    final var unsupportedSizes = source.collectLogSizes(List.of(1));
+    assertEquals(Map.of(), unsupportedSizes.getBrokerLogSizes());
+    assertEquals(Map.of(), unsupportedSizes.getTopicLogSizes());
   }
 
   @Test

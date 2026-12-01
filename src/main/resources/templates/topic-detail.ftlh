@@ -82,6 +82,12 @@
                     <td>Total available messages</td>
                     <td>${topic.availableSize}</td>
                 </tr>
+                <#if (jmxMetricsEnabled!false)>
+                    <tr>
+                        <td>Log size</td>
+                        <td title="${topicLogSizeExact!'-'}">${topicLogSize!'-'}</td>
+                    </tr>
+                </#if>
                 <#if topic.partitions?size gt 0>
                     <#assign maxOffsetPartition = topic.partitions?sequence?sort_by("size")?last>
                 </#if>

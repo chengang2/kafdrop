@@ -153,6 +153,8 @@ final class JmxMetricsViewRenderingTest {
       Map.of("sample_orders_topic", sampleMetrics),
       Map.of(1, sampleMetrics),
       Map.of(1, 1536L * 1024L * 1024L),
+      Map.of("sample_orders_topic", 512L * 1024L * 1024L, "idle_topic", 0L),
+      Map.of(1, "3.7.0"),
       List.of(BrokerJmxStatus.reachable(1, "10.0.0.1", 9999)),
       null
     );
@@ -170,6 +172,9 @@ final class JmxMetricsViewRenderingTest {
       .contains("Size")
       .contains("9999")
       .contains("1.5 GB")
+      .contains("512 MB")
+      .contains("0 B")
+      .contains("topic-size-cell\" data-sort-value=\"536870912\"")
       .contains("Producer Message/Sec")
       .contains("Bytes In/Sec")
       .contains("Bytes Out/Sec")
@@ -205,6 +210,8 @@ final class JmxMetricsViewRenderingTest {
       .andReturn().getResponse().getContentAsString();
     assertThat(detailHtml)
       .contains("id=\"topic-metrics\"")
+      .contains("Log size")
+      .contains("512 MB")
       .contains("Messages in /sec")
       .contains("Bytes in /sec")
       .contains("Bytes out /sec")
@@ -221,7 +228,8 @@ final class JmxMetricsViewRenderingTest {
       .andExpect(jsonPath("$.enabled").value(true))
       .andExpect(jsonPath("$.reachableBrokerCount").value(1))
       .andExpect(jsonPath("$.topicMetrics.sample_orders_topic.messagesInPerSec.oneMinuteRate").value(1683.19))
-      .andExpect(jsonPath("$.brokerLogSizes.1").value(1536L * 1024L * 1024L));
+      .andExpect(jsonPath("$.brokerLogSizes.1").value(1536L * 1024L * 1024L))
+      .andExpect(jsonPath("$.topicLogSizes.sample_orders_topic").value(512L * 1024L * 1024L));
 
     mockMvc.perform(get("/metrics/topics/sample_orders_topic"))
       .andExpect(status().isOk())

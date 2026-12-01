@@ -208,7 +208,7 @@ public class TopicJmxMetricsService {
 
     final List<BrokerScrapeOutcome> outcomes = scrapeBrokers(brokerTargets);
     final List<Integer> brokerIds = brokers.stream().map(BrokerVO::getId).toList();
-    final Map<Integer, Long> brokerLogSizes = diskSizeSource.collectBrokerLogSizes(brokerIds);
+    final BrokerDiskSizeSource.LogDirSizes logDirSizes = diskSizeSource.collectLogSizes(brokerIds);
 
     TopicJmxMetrics clusterTotal = TopicJmxMetrics.ZERO;
     final var aggregatedTopics = new HashMap<String, TopicJmxMetrics>();
@@ -237,7 +237,8 @@ public class TopicJmxMetricsService {
       clusterTotal,
       aggregatedTopics,
       perBrokerMetrics,
-      brokerLogSizes,
+      logDirSizes.getBrokerLogSizes(),
+      logDirSizes.getTopicLogSizes(),
       perBrokerVersions,
       statuses,
       null

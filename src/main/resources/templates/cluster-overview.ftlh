@@ -229,13 +229,20 @@
                             ><i class="fa fa-question-circle"></i></a>
                             <i class="fa fa-sort sort-icon"></i>
                         </th>
+                        <th class="sortable text-right" data-sort-type="number" data-default-dir="desc">
+                            Size
+                            <a title="Total log disk size across all replicas of this topic (DescribeLogDirs)"
+                               data-toggle="tooltip" data-placement="top" href="#"
+                            ><i class="fa fa-question-circle"></i></a>
+                            <i class="fa fa-sort sort-icon"></i>
+                        </th>
                     </#if>
                 </tr>
                 </thead>
                 <tbody>
                 <#if topics?size == 0>
                     <tr>
-                        <td colspan="${(jmxMetricsEnabled!false)?then(9, 6)}">No topics available</td>
+                        <td colspan="${(jmxMetricsEnabled!false)?then(10, 6)}">No topics available</td>
                     </tr>
                 </#if>
                 <#list topics as t>
@@ -268,6 +275,11 @@
                             <#else>
                                 <td class="text-right text-muted" data-sort-value="-1">-</td>
                                 <td class="text-right text-muted" data-sort-value="-1">-</td>
+                                <td class="text-right text-muted" data-sort-value="-1">-</td>
+                            </#if>
+                            <#if jmxMetricsSnapshot?? && (jmxMetricsSnapshot.getTopicLogSizeBytes(t.name))??>
+                                <td class="text-right topic-numeric topic-size-cell" data-sort-value="${jmxMetricsSnapshot.getTopicLogSizeBytes(t.name)?c}" title="${jmxMetricsSnapshot.getExactTopicLogSize(t.name)}">${jmxMetricsSnapshot.getFormattedTopicLogSize(t.name)}</td>
+                            <#else>
                                 <td class="text-right text-muted" data-sort-value="-1">-</td>
                             </#if>
                         </#if>

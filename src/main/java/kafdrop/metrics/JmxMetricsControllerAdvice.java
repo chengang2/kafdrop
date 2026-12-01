@@ -48,6 +48,8 @@ public final class JmxMetricsControllerAdvice {
     model.addAttribute("jmxDefaultSortByMessageRate", properties.isDefaultSortByMessageRate());
     if (topicName != null) {
       model.addAttribute("topicMetrics", snapshot.getMetricsForTopic(topicName));
+      model.addAttribute("topicLogSize", snapshot.getFormattedTopicLogSize(topicName));
+      model.addAttribute("topicLogSizeExact", snapshot.getExactTopicLogSize(topicName));
     }
     if (brokerId != null) {
       model.addAttribute("brokerMetrics", snapshot.getMetricsForBroker(brokerId));

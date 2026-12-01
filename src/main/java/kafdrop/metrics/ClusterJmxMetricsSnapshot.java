@@ -36,6 +36,7 @@ public final class ClusterJmxMetricsSnapshot {
   private final Map<String, TopicJmxMetrics> topicMetrics;
   private final Map<Integer, TopicJmxMetrics> brokerMetrics;
   private final Map<Integer, Long> brokerLogSizes;
+  private final Map<String, Long> topicLogSizes;
   private final Map<Integer, String> brokerVersions;
   private final List<BrokerJmxStatus> brokerStatuses;
   private final String globalError;
@@ -46,7 +47,7 @@ public final class ClusterJmxMetricsSnapshot {
                                    Map<String, TopicJmxMetrics> topicMetrics,
                                    List<BrokerJmxStatus> brokerStatuses,
                                    String globalError) {
-    this(enabled, lastUpdated, clusterMetrics, topicMetrics, Map.of(), Map.of(), Map.of(), brokerStatuses, globalError);
+    this(enabled, lastUpdated, clusterMetrics, topicMetrics, Map.of(), Map.of(), Map.of(), Map.of(), brokerStatuses, globalError);
   }
 
   public ClusterJmxMetricsSnapshot(boolean enabled,
@@ -57,7 +58,7 @@ public final class ClusterJmxMetricsSnapshot {
                                    Map<Integer, Long> brokerLogSizes,
                                    List<BrokerJmxStatus> brokerStatuses,
                                    String globalError) {
-    this(enabled, lastUpdated, clusterMetrics, topicMetrics, brokerMetrics, brokerLogSizes, Map.of(), brokerStatuses, globalError);
+    this(enabled, lastUpdated, clusterMetrics, topicMetrics, brokerMetrics, brokerLogSizes, Map.of(), Map.of(), brokerStatuses, globalError);
   }
 
   public ClusterJmxMetricsSnapshot(boolean enabled,
@@ -69,12 +70,26 @@ public final class ClusterJmxMetricsSnapshot {
                                    Map<Integer, String> brokerVersions,
                                    List<BrokerJmxStatus> brokerStatuses,
                                    String globalError) {
+    this(enabled, lastUpdated, clusterMetrics, topicMetrics, brokerMetrics, brokerLogSizes, Map.of(), brokerVersions, brokerStatuses, globalError);
+  }
+
+  public ClusterJmxMetricsSnapshot(boolean enabled,
+                                   Instant lastUpdated,
+                                   TopicJmxMetrics clusterMetrics,
+                                   Map<String, TopicJmxMetrics> topicMetrics,
+                                   Map<Integer, TopicJmxMetrics> brokerMetrics,
+                                   Map<Integer, Long> brokerLogSizes,
+                                   Map<String, Long> topicLogSizes,
+                                   Map<Integer, String> brokerVersions,
+                                   List<BrokerJmxStatus> brokerStatuses,
+                                   String globalError) {
     this.enabled = enabled;
     this.lastUpdated = lastUpdated;
     this.clusterMetrics = clusterMetrics != null ? clusterMetrics : TopicJmxMetrics.ZERO;
     this.topicMetrics = topicMetrics != null ? Collections.unmodifiableMap(topicMetrics) : Collections.emptyMap();
     this.brokerMetrics = brokerMetrics != null ? Collections.unmodifiableMap(brokerMetrics) : Collections.emptyMap();
     this.brokerLogSizes = brokerLogSizes != null ? Collections.unmodifiableMap(brokerLogSizes) : Collections.emptyMap();
+    this.topicLogSizes = topicLogSizes != null ? Collections.unmodifiableMap(topicLogSizes) : Collections.emptyMap();
     this.brokerVersions = brokerVersions != null ? Collections.unmodifiableMap(brokerVersions) : Collections.emptyMap();
     this.brokerStatuses = brokerStatuses != null ? List.copyOf(brokerStatuses) : List.of();
     this.globalError = globalError;
@@ -114,6 +129,24 @@ public final class ClusterJmxMetricsSnapshot {
 
   public Map<Integer, Long> getBrokerLogSizes() {
     return brokerLogSizes;
+  }
+
+  public Map<String, Long> getTopicLogSizes() {
+    return topicLogSizes;
+  }
+
+  public Long getTopicLogSizeBytes(String topicName) {
+    return topicName != null ? topicLogSizes.get(topicName) : null;
+  }
+
+  public String getFormattedTopicLogSize(String topicName) {
+    final Long bytes = getTopicLogSizeBytes(topicName);
+    return bytes != null ? MetricRateFormatter.formatBytes(bytes) : "-";
+  }
+
+  public String getExactTopicLogSize(String topicName) {
+    final Long bytes = getTopicLogSizeBytes(topicName);
+    return bytes != null ? MetricRateFormatter.formatExactBytes(bytes) : "-";
   }
 
   public Map<Integer, String> getBrokerVersions() {

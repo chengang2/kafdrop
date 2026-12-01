@@ -3,8 +3,12 @@ package kafdrop.consumers;
 import freemarker.template.TemplateExceptionHandler;
 import kafdrop.config.KafkaConfiguration;
 import kafdrop.controller.ClusterController;
+import kafdrop.controller.ConsumerController;
 import kafdrop.model.BrokerVO;
 import kafdrop.model.ClusterSummaryVO;
+import kafdrop.model.ConsumerPartitionVO;
+import kafdrop.model.ConsumerTopicVO;
+import kafdrop.model.ConsumerVO;
 import kafdrop.service.BuildInfo;
 import kafdrop.service.KafkaMonitor;
 import org.junit.jupiter.api.BeforeEach;
@@ -33,13 +37,16 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 final class ConsumerOverviewViewRenderingTest {
+  private KafkaMonitor kafkaMonitor;
   private ConsumerOverviewService overviewService;
+  private ConsumerGroupAdminSource adminSource;
   private MockMvc mockMvc;
 
   @BeforeEach
   void setUp() throws Exception {
-    final var kafkaMonitor = mock(KafkaMonitor.class);
+    kafkaMonitor = mock(KafkaMonitor.class);
     overviewService = mock(ConsumerOverviewService.class);
+    adminSource = mock(ConsumerGroupAdminSource.class);
 
     final var kafkaConfig = new KafkaConfiguration();
     kafkaConfig.setBrokerConnect("broker1:9092");
@@ -57,7 +64,9 @@ final class ConsumerOverviewViewRenderingTest {
     when(kafkaMonitor.getClusterSummary(any())).thenReturn(summary);
 
     final var clusterController = new ClusterController(kafkaConfig, kafkaMonitor, buildInfoProvider, true);
+    final var consumerController = new ConsumerController(kafkaMonitor);
     final var consumerOverviewController = new ConsumerOverviewController(overviewService);
+    final var consumerDetailAdvice = new ConsumerDetailControllerAdvice(adminSource);
 
     final var configurer = new FreeMarkerConfigurer();
     configurer.setTemplateLoaderPath("classpath:/templates/");
@@ -77,7 +86,8 @@ final class ConsumerOverviewViewRenderingTest {
     viewResolver.setExposeSpringMacroHelpers(true);
 
     mockMvc = MockMvcBuilders
-      .standaloneSetup(clusterController, consumerOverviewController)
+      .standaloneSetup(clusterController, consumerController, consumerOverviewController)
+      .setControllerAdvice(consumerDetailAdvice)
       .setViewResolvers(viewResolver)
       .build();
   }
@@ -163,5 +173,56 @@ final class ConsumerOverviewViewRenderingTest {
       .andReturn().getResponse().getContentAsString();
 
     assertThat(html).contains("No consumer groups available");
+  }
+
+  @Test
+  void rendersConsumerDetailWithStateCoordinatorMembersAndPartitionOwners() throws Exception {
+    final var consumerVo = new ConsumerVO("orders-consumer-group");
+    final var topicVo = new ConsumerTopicVO("orders-topic");
+    final var p0 = new ConsumerPartitionVO("orders-consumer-group", "orders-topic", 0);
+    p0.setFirstOffset(0);
+    p0.setSize(100);
+    p0.setOffset(95);
+    final var p1 = new ConsumerPartitionVO("orders-consumer-group", "orders-topic", 1);
+    p1.setFirstOffset(0);
+    p1.setSize(50);
+    p1.setOffset(50);
+    topicVo.addOffset(p0);
+    topicVo.addOffset(p1);
+    consumerVo.addTopic(topicVo);
+    when(kafkaMonitor.getConsumersByGroup("orders-consumer-group")).thenReturn(List.of(consumerVo));
+
+    final var member = new ConsumerGroupDetailVO.ConsumerMemberVO(
+      "order-svc-1-abc",
+      "order-svc-1",
+      "/10.0.0.21",
+      null,
+      1,
+      "orders-topic [0]"
+    );
+    when(adminSource.describeGroup("orders-consumer-group")).thenReturn(new ConsumerGroupDetailVO(
+      "orders-consumer-group",
+      "Stable",
+      "Classic",
+      "cooperative-sticky",
+      1,
+      "10.0.0.1:9092",
+      List.of(member),
+      java.util.Map.of(ConsumerGroupDetailVO.ownerKey("orders-topic", 0), member)
+    ));
+
+    final String detailHtml = mockMvc.perform(get("/consumer/orders-consumer-group"))
+      .andExpect(status().isOk())
+      .andReturn().getResponse().getContentAsString();
+
+    assertThat(detailHtml)
+      .contains("badge-success\">Stable</span>")
+      .contains("Broker 1")
+      .contains("10.0.0.1:9092")
+      .contains("cooperative-sticky")
+      .contains("Active Members (1)")
+      .contains("Consumer Instance Owner")
+      .contains("order-svc-1 (10.0.0.21)")
+      .contains("text-warning font-weight-bold\">5</td>");
   }
 }

@@ -37,25 +37,35 @@ public interface BrokerJmxClient {
 
   /**
    * Scraped metrics from one Kafka broker: broker-wide totals, per-topic breakdowns,
-   * and optional exact Kafka broker version from {@code kafka.server:type=app-info,*}.
+   * optional exact Kafka broker version from {@code kafka.server:type=app-info,*},
+   * and optional broker thread-pool / partition health metrics.
    */
   final class BrokerMetricsResult {
     private final TopicJmxMetrics brokerTotalMetrics;
     private final Map<String, TopicJmxMetrics> perTopicMetrics;
     private final String kafkaVersion;
+    private final BrokerHealthMetrics healthMetrics;
 
     public BrokerMetricsResult(TopicJmxMetrics brokerTotalMetrics, Map<String, TopicJmxMetrics> perTopicMetrics) {
-      this(brokerTotalMetrics, perTopicMetrics, null);
+      this(brokerTotalMetrics, perTopicMetrics, null, BrokerHealthMetrics.EMPTY);
     }
 
     public BrokerMetricsResult(TopicJmxMetrics brokerTotalMetrics,
                                Map<String, TopicJmxMetrics> perTopicMetrics,
                                String kafkaVersion) {
+      this(brokerTotalMetrics, perTopicMetrics, kafkaVersion, BrokerHealthMetrics.EMPTY);
+    }
+
+    public BrokerMetricsResult(TopicJmxMetrics brokerTotalMetrics,
+                               Map<String, TopicJmxMetrics> perTopicMetrics,
+                               String kafkaVersion,
+                               BrokerHealthMetrics healthMetrics) {
       this.brokerTotalMetrics = brokerTotalMetrics != null ? brokerTotalMetrics : TopicJmxMetrics.ZERO;
       this.perTopicMetrics = perTopicMetrics != null
         ? Collections.unmodifiableMap(perTopicMetrics)
         : Collections.emptyMap();
       this.kafkaVersion = normalizeVersion(kafkaVersion);
+      this.healthMetrics = healthMetrics != null ? healthMetrics : BrokerHealthMetrics.EMPTY;
     }
 
     private static String normalizeVersion(String raw) {
@@ -79,6 +89,10 @@ public interface BrokerJmxClient {
 
     public String getKafkaVersion() {
       return kafkaVersion;
+    }
+
+    public BrokerHealthMetrics getHealthMetrics() {
+      return healthMetrics;
     }
   }
 }

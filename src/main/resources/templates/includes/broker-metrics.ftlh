@@ -96,6 +96,48 @@
                 </tr>
                 </tbody>
             </table>
+
+            <#if brokerHealth?? && brokerHealth.isAvailable()>
+                <h4 class="mt-4">Broker Health</h4>
+                <table id="broker-health-table" class="table table-bordered table-sm" style="max-width: 780px;">
+                    <thead>
+                    <tr>
+                        <th>Metric</th>
+                        <th class="text-right">Value</th>
+                        <th>Description</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    <tr>
+                        <td>Request handler idle (1 min)</td>
+                        <td class="text-right font-weight-bold<#if brokerHealth.isRequestHandlerIdleLow()> text-warning</#if>">${brokerHealth.formattedRequestHandlerIdle}</td>
+                        <td class="text-muted small">I/O request handler thread pool idle ratio (&lt; 30% indicates I/O or CPU pressure)</td>
+                    </tr>
+                    <tr>
+                        <td>Network processor idle</td>
+                        <td class="text-right font-weight-bold<#if brokerHealth.isNetworkProcessorIdleLow()> text-warning</#if>">${brokerHealth.formattedNetworkProcessorIdle}</td>
+                        <td class="text-muted small">Socket network thread pool idle ratio (&lt; 30% indicates network saturation)</td>
+                    </tr>
+                    <tr>
+                        <td>Under-replicated partitions</td>
+                        <td class="text-right font-weight-bold<#if brokerHealth.hasUnderReplicatedPartitions()> text-warning</#if>">${brokerHealth.formattedUnderReplicatedPartitions}</td>
+                        <td class="text-muted small">Partitions on this broker with ISR smaller than replica set</td>
+                    </tr>
+                    <tr>
+                        <td>Under min-ISR partitions</td>
+                        <td class="text-right font-weight-bold<#if brokerHealth.hasUnderMinIsrPartitions()> text-warning</#if>">${brokerHealth.formattedUnderMinIsrPartitions}</td>
+                        <td class="text-muted small">Partitions below min.insync.replicas (acks=all writes will fail)</td>
+                    </tr>
+                    <#if brokerHealth.offlinePartitionsCount??>
+                        <tr>
+                            <td>Offline partitions</td>
+                            <td class="text-right font-weight-bold<#if brokerHealth.hasOfflinePartitions()> text-warning</#if>">${brokerHealth.formattedOfflinePartitionsCount}</td>
+                            <td class="text-muted small">Partitions without an active leader (reported by controller)</td>
+                        </tr>
+                    </#if>
+                    </tbody>
+                </table>
+            </#if>
         </#if>
     </div>
 </#if>

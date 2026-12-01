@@ -94,6 +94,7 @@ public class KafkaBrokerDiskSizeSource implements BrokerDiskSizeSource {
 
     final var brokerSizes = new HashMap<Integer, Long>(brokerIds.size());
     final var topicSizes = new HashMap<String, Long>();
+    final var topicPartitionSizes = new HashMap<String, Map<Integer, Long>>();
     try {
       final var options = new DescribeLogDirsOptions().timeoutMs(RPC_TIMEOUT_MS);
       final var descriptions = getAdminClient().describeLogDirs(brokerIds, options).descriptions();
@@ -116,6 +117,9 @@ public class KafkaBrokerDiskSizeSource implements BrokerDiskSizeSource {
                   final var tp = replicaEntry.getKey();
                   if (tp != null && tp.topic() != null) {
                     topicSizes.merge(tp.topic(), replica.size(), Long::sum);
+                    topicPartitionSizes
+                      .computeIfAbsent(tp.topic(), ignored -> new HashMap<>())
+                      .merge(tp.partition(), replica.size(), Long::sum);
                   }
                 }
               }
@@ -126,7 +130,7 @@ public class KafkaBrokerDiskSizeSource implements BrokerDiskSizeSource {
           }
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
-          return new LogDirSizes(brokerSizes, topicSizes);
+          return new LogDirSizes(brokerSizes, topicSizes, topicPartitionSizes);
         } catch (TimeoutException e) {
           logErrorOnce("Timed out describing log dirs for broker " + brokerId);
         } catch (ExecutionException e) {
@@ -149,7 +153,7 @@ public class KafkaBrokerDiskSizeSource implements BrokerDiskSizeSource {
     } catch (RuntimeException ex) {
       logErrorOnce("Error querying broker log dirs: " + ex.getMessage());
     }
-    return new LogDirSizes(brokerSizes, topicSizes);
+    return new LogDirSizes(brokerSizes, topicSizes, topicPartitionSizes);
   }
 
   private void logErrorOnce(String message) {

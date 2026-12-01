@@ -20,6 +20,7 @@ import jakarta.annotation.PreDestroy;
 import kafdrop.config.KafkaConfiguration;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.ConsumerGroupDescription;
+import org.apache.kafka.clients.admin.DescribeConsumerGroupsOptions;
 import org.apache.kafka.clients.admin.GroupListing;
 import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsSpec;
 import org.apache.kafka.clients.admin.ListGroupsOptions;
@@ -44,6 +45,7 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -51,7 +53,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -68,6 +74,8 @@ public class KafkaConsumerGroupAdminSource implements ConsumerGroupAdminSource {
   private static final int GROUP_BATCH_SIZE = 100;
   private static final int TOPIC_BATCH_SIZE = 200;
   private static final int PARTITION_OFFSET_BATCH_SIZE = 1_000;
+  private static final int DETAIL_RPC_TIMEOUT_MS = 3_000;
+  private static final long DETAIL_FUTURE_TIMEOUT_MS = 4_000L;
 
   private final KafkaConfiguration kafkaConfiguration;
   private volatile AdminClient adminClient;
@@ -157,6 +165,102 @@ public class KafkaConsumerGroupAdminSource implements ConsumerGroupAdminSource {
     final Map<TopicPartition, Long> latestOffsets = fetchLatestOffsetsBatch(client, existingPartitions);
 
     return new RawConsumerClusterData(rawGroups, topicPartitionCounts, latestOffsets);
+  }
+
+  @Override
+  public ConsumerGroupDetailVO describeGroup(String groupId) {
+    if (groupId == null || groupId.isBlank()) {
+      return null;
+    }
+    try {
+      final var options = new DescribeConsumerGroupsOptions().timeoutMs(DETAIL_RPC_TIMEOUT_MS);
+      final var future = getAdminClient().describeConsumerGroups(List.of(groupId), options).describedGroups().get(groupId);
+      if (future == null) {
+        return null;
+      }
+      final ConsumerGroupDescription description = future.get(DETAIL_FUTURE_TIMEOUT_MS, TimeUnit.MILLISECONDS);
+      if (description == null) {
+        return null;
+      }
+      return toGroupDetail(description);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      return null;
+    } catch (TimeoutException e) {
+      LOG.debug("Timed out describing consumer group {}: {}", groupId, e.getMessage());
+      return null;
+    } catch (ExecutionException e) {
+      final Throwable cause = e.getCause() != null ? e.getCause() : e;
+      LOG.debug("Unable to describe consumer group {}: {}", groupId, cause.getMessage());
+      return null;
+    } catch (RuntimeException e) {
+      LOG.debug("Unable to describe consumer group {}: {}", groupId, e.getMessage());
+      return null;
+    }
+  }
+
+  static ConsumerGroupDetailVO toGroupDetail(ConsumerGroupDescription description) {
+    final var coordinator = description.coordinator();
+    final Integer coordinatorId = (coordinator != null && coordinator.id() >= 0) ? coordinator.id() : null;
+    final String coordinatorEndpoint = (coordinator != null && coordinator.host() != null && !coordinator.host().isBlank())
+      ? (coordinator.host() + ":" + coordinator.port())
+      : null;
+
+    final var members = new ArrayList<ConsumerGroupDetailVO.ConsumerMemberVO>(description.members().size());
+    final var partitionOwners = new HashMap<String, ConsumerGroupDetailVO.ConsumerMemberVO>();
+
+    final var sortedMembers = new ArrayList<>(description.members());
+    sortedMembers.sort(Comparator
+      .comparing((MemberDescription m) -> m.clientId() != null ? m.clientId() : "", String.CASE_INSENSITIVE_ORDER)
+      .thenComparing(m -> m.host() != null ? m.host() : "", String.CASE_INSENSITIVE_ORDER)
+      .thenComparing(m -> m.consumerId() != null ? m.consumerId() : ""));
+
+    for (var member : sortedMembers) {
+      final var partitionsByTopic = new TreeMap<String, TreeSet<Integer>>();
+      int assignedCount = 0;
+      if (member.assignment() != null && member.assignment().topicPartitions() != null) {
+        for (var tp : member.assignment().topicPartitions()) {
+          partitionsByTopic.computeIfAbsent(tp.topic(), ignored -> new TreeSet<>()).add(tp.partition());
+          assignedCount++;
+        }
+      }
+      final String summary = formatAssignedPartitions(partitionsByTopic);
+      final var memberVo = new ConsumerGroupDetailVO.ConsumerMemberVO(
+        member.consumerId(),
+        member.clientId(),
+        member.host(),
+        member.groupInstanceId().orElse(null),
+        assignedCount,
+        summary
+      );
+      members.add(memberVo);
+
+      for (var entry : partitionsByTopic.entrySet()) {
+        for (int partitionId : entry.getValue()) {
+          partitionOwners.put(ConsumerGroupDetailVO.ownerKey(entry.getKey(), partitionId), memberVo);
+        }
+      }
+    }
+
+    return new ConsumerGroupDetailVO(
+      description.groupId(),
+      resolveState(description, null),
+      resolveType(description, null),
+      description.partitionAssignor(),
+      coordinatorId,
+      coordinatorEndpoint,
+      members,
+      partitionOwners
+    );
+  }
+
+  private static String formatAssignedPartitions(Map<String, TreeSet<Integer>> partitionsByTopic) {
+    if (partitionsByTopic.isEmpty()) {
+      return "-";
+    }
+    return partitionsByTopic.entrySet().stream()
+      .map(entry -> entry.getKey() + " [" + entry.getValue().stream().map(String::valueOf).collect(Collectors.joining(", ")) + "]")
+      .collect(Collectors.joining("; "));
   }
 
   private Map<String, GroupListing> listAllGroups(AdminClient client) {

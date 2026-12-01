@@ -46,6 +46,7 @@ public final class JmxMetricsControllerAdvice {
     model.addAttribute("jmxMetricsEnabled", snapshot.isEnabled());
     model.addAttribute("jmxMetricsSnapshot", snapshot);
     model.addAttribute("jmxDefaultSortByMessageRate", properties.isDefaultSortByMessageRate());
+    model.addAttribute("topicDistributionHelper", TopicBrokerDistributionHelper.INSTANCE);
     if (topicName != null) {
       model.addAttribute("topicMetrics", snapshot.getMetricsForTopic(topicName));
       model.addAttribute("topicLogSize", snapshot.getFormattedTopicLogSize(topicName));
@@ -53,6 +54,7 @@ public final class JmxMetricsControllerAdvice {
     }
     if (brokerId != null) {
       model.addAttribute("brokerMetrics", snapshot.getMetricsForBroker(brokerId));
+      model.addAttribute("brokerHealth", snapshot.getHealthForBroker(brokerId));
       model.addAttribute("brokerJmxStatus", snapshot.getStatusForBroker(brokerId));
       model.addAttribute("brokerLogSize", snapshot.getFormattedBrokerLogSize(brokerId));
       model.addAttribute("brokerLogSizeExact", snapshot.getExactBrokerLogSize(brokerId));

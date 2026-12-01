@@ -121,6 +121,7 @@
     </div>
 
     <#include "includes/topic-metrics.ftlh">
+    <#include "includes/topic-broker-distribution.ftlh">
 
     <div class="row">
         <div id="partition-detail" class="col-md-8">
@@ -132,6 +133,9 @@
                     <th>First<br>Offset</th>
                     <th>Last<br>Offset</th>
                     <th>Size</th>
+                    <#if (jmxMetricsEnabled!false)>
+                        <th class="text-right" title="Total log disk size across all replicas of this partition (DescribeLogDirs)">Log<br>Size</th>
+                    </#if>
                     <th>Leader<br>Node</th>
                     <th>Replica<br>Nodes</th>
                     <th>In-sync<br>Replica<br>Nodes</th>
@@ -147,6 +151,13 @@
                         <td>${p.firstOffset}</td>
                         <td>${p.size}</td>
                         <td>${p.size - p.firstOffset}</td>
+                        <#if (jmxMetricsEnabled!false)>
+                            <#if jmxMetricsSnapshot??>
+                                <td class="text-right text-nowrap" title="${jmxMetricsSnapshot.getExactPartitionLogSize(topic.name, p.id)}">${jmxMetricsSnapshot.getFormattedPartitionLogSize(topic.name, p.id)}</td>
+                            <#else>
+                                <td class="text-right text-muted">-</td>
+                            </#if>
+                        </#if>
                         <td <#if !(p.leader)??>class="warning"</#if>>${(p.leader.id)!"none"}</td>
                         <td><#list p.replicas as r>${r.id}<#if r_has_next>,</#if></#list></td>
                         <td><#list p.inSyncReplicas as r>${r.id}<#if r_has_next>,</#if></#list></td>

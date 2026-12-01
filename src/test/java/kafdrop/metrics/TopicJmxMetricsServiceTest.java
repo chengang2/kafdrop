@@ -192,6 +192,8 @@ final class TopicJmxMetricsServiceTest {
     final var sizes = source.collectLogSizes(List.of(1));
     assertEquals(Map.of(1, 3072L), sizes.getBrokerLogSizes());
     assertEquals(Map.of("orders", 3072L, "empty_topic", 0L), sizes.getTopicLogSizes());
+    assertEquals(Map.of(0, 1024L, 1, 2048L), sizes.getTopicPartitionLogSizes().get("orders"));
+    assertEquals(Map.of(0, 0L), sizes.getTopicPartitionLogSizes().get("empty_topic"));
 
     final var unsupportedFuture = new KafkaFutureImpl<Map<String, LogDirDescription>>();
     unsupportedFuture.completeExceptionally(new UnsupportedVersionException("DescribeLogDirs"));
@@ -199,6 +201,43 @@ final class TopicJmxMetricsServiceTest {
     final var unsupportedSizes = source.collectLogSizes(List.of(1));
     assertEquals(Map.of(), unsupportedSizes.getBrokerLogSizes());
     assertEquals(Map.of(), unsupportedSizes.getTopicLogSizes());
+    assertEquals(Map.of(), unsupportedSizes.getTopicPartitionLogSizes());
+  }
+
+  @Test
+  void topicBrokerDistributionDetectsLeaderSkewAndBrokerHealthFlagsThresholds() {
+    final var topic = new kafdrop.model.TopicVO("skewed_topic");
+    final var p0 = new kafdrop.model.TopicPartitionVO(0);
+    p0.addReplica(new kafdrop.model.TopicPartitionVO.PartitionReplica(1, true, true, false));
+    p0.addReplica(new kafdrop.model.TopicPartitionVO.PartitionReplica(2, true, false, false));
+    final var p1 = new kafdrop.model.TopicPartitionVO(1);
+    p1.addReplica(new kafdrop.model.TopicPartitionVO.PartitionReplica(1, true, true, false));
+    p1.addReplica(new kafdrop.model.TopicPartitionVO.PartitionReplica(2, true, false, false));
+    final var p2 = new kafdrop.model.TopicPartitionVO(2);
+    p2.addReplica(new kafdrop.model.TopicPartitionVO.PartitionReplica(1, true, true, false));
+    p2.addReplica(new kafdrop.model.TopicPartitionVO.PartitionReplica(2, true, false, false));
+    topic.setPartitions(Map.of(0, p0, 1, p1, 2, p2));
+
+    final var dist = TopicBrokerDistributionHelper.INSTANCE.summarize(topic);
+    assertEquals(2, dist.size());
+    assertEquals(1, dist.get(0).getBrokerId());
+    assertEquals(3, dist.get(0).getLeaderCount());
+    assertTrue(dist.get(0).isLeaderSkewed());
+    assertFalse(dist.get(0).isReplicaSkewed());
+    assertEquals("0, 1, 2", dist.get(0).getReplicaPartitionIds());
+    assertEquals(2, dist.get(1).getBrokerId());
+    assertEquals(0, dist.get(1).getLeaderCount());
+    assertFalse(dist.get(1).isLeaderSkewed());
+
+    final var health = new BrokerHealthMetrics(1.05, 0.245, 2L, 1L, 0L);
+    assertTrue(health.isAvailable());
+    assertEquals("100.0%", health.getFormattedRequestHandlerIdle());
+    assertFalse(health.isRequestHandlerIdleLow());
+    assertEquals("24.5%", health.getFormattedNetworkProcessorIdle());
+    assertTrue(health.isNetworkProcessorIdleLow());
+    assertTrue(health.hasUnderReplicatedPartitions());
+    assertTrue(health.hasUnderMinIsrPartitions());
+    assertFalse(health.hasOfflinePartitions());
   }
 
   @Test

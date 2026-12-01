@@ -26,6 +26,30 @@
         <h3>Overview</h3>
         <table class="table table-bordered overview">
             <tbody>
+            <#if consumerDetail??>
+                <tr>
+                    <td>State</td>
+                    <td><span class="badge ${consumerDetail.stateBadgeClass}">${consumerDetail.state}</span></td>
+                </tr>
+                <tr>
+                    <td>Members</td>
+                    <td>${consumerDetail.memberCount}</td>
+                </tr>
+                <#if consumerDetail.coordinatorId??>
+                    <tr>
+                        <td>Coordinator</td>
+                        <td>
+                            <a href="<@spring.url '/broker/${consumerDetail.coordinatorId}'/>">Broker ${consumerDetail.coordinatorId}</a><#if consumerDetail.coordinatorEndpoint??> <span class="text-muted">(${consumerDetail.coordinatorEndpoint})</span></#if>
+                        </td>
+                    </tr>
+                </#if>
+                <#if consumerDetail.partitionAssignor??>
+                    <tr>
+                        <td>Assignor</td>
+                        <td>${consumerDetail.partitionAssignor}</td>
+                    </tr>
+                </#if>
+            </#if>
             <tr>
                 <td>Topics</td>
                 <td>${consumer.topics?size}</td>
@@ -34,6 +58,36 @@
         </table>
     </div>
 
+    <#if consumerDetail?? && consumerDetail.members?size gt 0>
+        <div id="consumer-members" class="mb-4">
+            <h3><@template.toggleLink target="#consumer-members-table" anchor="consumer-members-table" /> Active Members (${consumerDetail.memberCount})</h3>
+            <div id="consumer-members-table" class="table-responsive">
+                <table class="table table-bordered table-sm table-hover">
+                    <thead>
+                    <tr>
+                        <th>Client ID</th>
+                        <th>Host</th>
+                        <th>Member ID</th>
+                        <th class="text-right">Partitions</th>
+                        <th>Assigned Partitions</th>
+                    </tr>
+                    </thead>
+                    <tbody>
+                    <#list consumerDetail.members as m>
+                        <tr>
+                            <td>${m.clientId}</td>
+                            <td class="text-nowrap">${m.host}</td>
+                            <td class="text-muted small" style="word-break: break-all;">${m.memberId}</td>
+                            <td class="text-right">${m.assignedPartitionCount}</td>
+                            <td class="small" style="word-break: break-word;">${m.assignedPartitionsSummary}</td>
+                        </tr>
+                    </#list>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </#if>
+
     <div id="topics">
         <#list consumer.topics as consumerTopic>
             <#assign tableId='topic-${consumerTopic_index}-table'>
@@ -41,7 +95,7 @@
                         href="<@spring.url '/topic/${consumerTopic.topic}'/>">${consumerTopic.topic}</a></h3>
             <div id="${tableId}">
                 <p>
-                <table class="table table-bordered table-sm">
+                <table class="table table-bordered table-sm table-hover">
                     <thead>
                     <tr>
                         <th>Partition</th>
@@ -49,6 +103,9 @@
                         <th>Last Offset</th>
                         <th>Consumer Offset</th>
                         <th>Lag</th>
+                        <#if consumerDetail??>
+                            <th>Consumer Instance Owner</th>
+                        </#if>
                     </tr>
                     </thead>
                     <tbody>
@@ -58,12 +115,23 @@
                             <td>${p.firstOffset}</td>
                             <td>${p.size}</td>
                             <td>${p.offset}</td>
-                            <td>${p.lag}</td>
+                            <td<#if p.lag gt 0> class="text-warning font-weight-bold"</#if>>${p.lag}</td>
+                            <#if consumerDetail??>
+                                <#if (consumerDetail.getOwner(consumerTopic.topic, p.partitionId))??>
+                                    <#assign owner = consumerDetail.getOwner(consumerTopic.topic, p.partitionId)>
+                                    <td class="text-nowrap" title="${owner.tooltip}">${owner.displayOwner}</td>
+                                <#else>
+                                    <td class="text-muted">-</td>
+                                </#if>
+                            </#if>
                         </tr>
                     </#list>
                     <tr>
                         <td colspan="4"><b>Combined lag</b></td>
-                        <td><b>${consumerTopic.lag}</b></td>
+                        <td<#if consumerTopic.lag gt 0> class="text-warning font-weight-bold"</#if>><b>${consumerTopic.lag}</b></td>
+                        <#if consumerDetail??>
+                            <td></td>
+                        </#if>
                     </tr>
                     </tbody>
                 </table>

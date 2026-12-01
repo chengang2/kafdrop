@@ -213,6 +213,7 @@ public class TopicJmxMetricsService {
     TopicJmxMetrics clusterTotal = TopicJmxMetrics.ZERO;
     final var aggregatedTopics = new HashMap<String, TopicJmxMetrics>();
     final var perBrokerMetrics = new HashMap<Integer, TopicJmxMetrics>(outcomes.size());
+    final var perBrokerHealth = new HashMap<Integer, BrokerHealthMetrics>(outcomes.size());
     final var perBrokerVersions = new HashMap<Integer, String>(outcomes.size());
     final var statuses = new ArrayList<BrokerJmxStatus>(outcomes.size());
 
@@ -221,6 +222,9 @@ public class TopicJmxMetricsService {
       if (outcome.result != null) {
         final var brokerTotal = outcome.result.getBrokerTotalMetrics();
         perBrokerMetrics.put(outcome.status.getBrokerId(), brokerTotal);
+        if (outcome.result.getHealthMetrics() != null && outcome.result.getHealthMetrics().isAvailable()) {
+          perBrokerHealth.put(outcome.status.getBrokerId(), outcome.result.getHealthMetrics());
+        }
         if (outcome.result.getKafkaVersion() != null) {
           perBrokerVersions.put(outcome.status.getBrokerId(), outcome.result.getKafkaVersion());
         }
@@ -237,8 +241,10 @@ public class TopicJmxMetricsService {
       clusterTotal,
       aggregatedTopics,
       perBrokerMetrics,
+      perBrokerHealth,
       logDirSizes.getBrokerLogSizes(),
       logDirSizes.getTopicLogSizes(),
+      logDirSizes.getTopicPartitionLogSizes(),
       perBrokerVersions,
       statuses,
       null

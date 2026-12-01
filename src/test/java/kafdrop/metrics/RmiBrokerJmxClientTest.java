@@ -50,6 +50,13 @@ final class RmiBrokerJmxClientTest {
     // Broker app-info MBean exposing exact Kafka broker version
     mBeanServer.registerMBean(new TestAppInfo("3.7.0"), new ObjectName("kafka.server:type=app-info,id=1"));
 
+    // Broker health & thread-pool saturation MBeans
+    registerMeter(mBeanServer, RmiBrokerJmxClient.REQUEST_HANDLER_IDLE_MBEAN, 0.98, 0.964, 0.97, 0.975);
+    mBeanServer.registerMBean(new TestDoubleGauge(0.992), new ObjectName(RmiBrokerJmxClient.NETWORK_PROCESSOR_IDLE_MBEAN));
+    mBeanServer.registerMBean(new TestLongGauge(0L), new ObjectName(RmiBrokerJmxClient.UNDER_REPLICATED_MBEAN));
+    mBeanServer.registerMBean(new TestLongGauge(0L), new ObjectName(RmiBrokerJmxClient.UNDER_MIN_ISR_MBEAN));
+    mBeanServer.registerMBean(new TestLongGauge(0L), new ObjectName(RmiBrokerJmxClient.OFFLINE_PARTITIONS_MBEAN));
+
     // Broker-wide total MBeans (no topic key)
     registerMeter(mBeanServer, "kafka.server:type=BrokerTopicMetrics,name=MessagesInPerSec", 5000, 3200, 3100, 3000);
     registerMeter(mBeanServer, "kafka.server:type=BrokerTopicMetrics,name=BytesInPerSec", 2_000_000, 1_500_000, 1_400_000, 1_300_000);
@@ -80,6 +87,11 @@ final class RmiBrokerJmxClientTest {
     final var result = client.collect("127.0.0.1", port);
 
     assertEquals("3.7.0", result.getKafkaVersion());
+    assertEquals("96.4%", result.getHealthMetrics().getFormattedRequestHandlerIdle());
+    assertEquals("99.2%", result.getHealthMetrics().getFormattedNetworkProcessorIdle());
+    assertEquals(0L, result.getHealthMetrics().getUnderReplicatedPartitions());
+    assertEquals(0L, result.getHealthMetrics().getUnderMinIsrPartitions());
+    assertEquals(0L, result.getHealthMetrics().getOfflinePartitionsCount());
     assertEquals(3200.0, result.getBrokerTotalMetrics().getMessagesInPerSec().getOneMinuteRate());
     assertEquals(1_500_000.0, result.getBrokerTotalMetrics().getBytesInPerSec().getOneMinuteRate());
 
@@ -283,6 +295,40 @@ final class RmiBrokerJmxClientTest {
     @Override
     public String getVersion() {
       return version;
+    }
+  }
+
+  public interface TestDoubleGaugeMBean {
+    double getValue();
+  }
+
+  public static final class TestDoubleGauge implements TestDoubleGaugeMBean {
+    private final double value;
+
+    TestDoubleGauge(double value) {
+      this.value = value;
+    }
+
+    @Override
+    public double getValue() {
+      return value;
+    }
+  }
+
+  public interface TestLongGaugeMBean {
+    long getValue();
+  }
+
+  public static final class TestLongGauge implements TestLongGaugeMBean {
+    private final long value;
+
+    TestLongGauge(long value) {
+      this.value = value;
+    }
+
+    @Override
+    public long getValue() {
+      return value;
     }
   }
 }

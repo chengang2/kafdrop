@@ -32,14 +32,32 @@ public interface BrokerDiskSizeSource {
   }
 
   final class LogDirSizes {
-    public static final LogDirSizes EMPTY = new LogDirSizes(Map.of(), Map.of());
+    public static final LogDirSizes EMPTY = new LogDirSizes(Map.of(), Map.of(), Map.of());
 
     private final Map<Integer, Long> brokerLogSizes;
     private final Map<String, Long> topicLogSizes;
+    private final Map<String, Map<Integer, Long>> topicPartitionLogSizes;
 
     public LogDirSizes(Map<Integer, Long> brokerLogSizes, Map<String, Long> topicLogSizes) {
+      this(brokerLogSizes, topicLogSizes, Map.of());
+    }
+
+    public LogDirSizes(Map<Integer, Long> brokerLogSizes,
+                       Map<String, Long> topicLogSizes,
+                       Map<String, Map<Integer, Long>> topicPartitionLogSizes) {
       this.brokerLogSizes = brokerLogSizes != null ? Collections.unmodifiableMap(brokerLogSizes) : Map.of();
       this.topicLogSizes = topicLogSizes != null ? Collections.unmodifiableMap(topicLogSizes) : Map.of();
+      if (topicPartitionLogSizes == null || topicPartitionLogSizes.isEmpty()) {
+        this.topicPartitionLogSizes = Map.of();
+      } else {
+        final var copied = new java.util.HashMap<String, Map<Integer, Long>>(topicPartitionLogSizes.size());
+        for (var entry : topicPartitionLogSizes.entrySet()) {
+          if (entry.getKey() != null && entry.getValue() != null) {
+            copied.put(entry.getKey(), Collections.unmodifiableMap(new java.util.HashMap<>(entry.getValue())));
+          }
+        }
+        this.topicPartitionLogSizes = Collections.unmodifiableMap(copied);
+      }
     }
 
     public Map<Integer, Long> getBrokerLogSizes() {
@@ -48,6 +66,10 @@ public interface BrokerDiskSizeSource {
 
     public Map<String, Long> getTopicLogSizes() {
       return topicLogSizes;
+    }
+
+    public Map<String, Map<Integer, Long>> getTopicPartitionLogSizes() {
+      return topicPartitionLogSizes;
     }
   }
 }

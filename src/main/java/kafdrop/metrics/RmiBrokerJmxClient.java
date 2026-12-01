@@ -48,6 +48,11 @@ public class RmiBrokerJmxClient implements BrokerJmxClient {
 
   static final String BROKER_TOPIC_METRICS_QUERY = "kafka.server:type=BrokerTopicMetrics,*";
   static final String APP_INFO_QUERY = "kafka.server:type=app-info,*";
+  static final String REQUEST_HANDLER_IDLE_MBEAN = "kafka.server:type=KafkaRequestHandlerPool,name=RequestHandlerAvgIdlePercent";
+  static final String NETWORK_PROCESSOR_IDLE_MBEAN = "kafka.network:type=SocketServer,name=NetworkProcessorAvgIdlePercent";
+  static final String UNDER_REPLICATED_MBEAN = "kafka.server:type=ReplicaManager,name=UnderReplicatedPartitions";
+  static final String UNDER_MIN_ISR_MBEAN = "kafka.server:type=ReplicaManager,name=UnderMinIsrPartitionCount";
+  static final String OFFLINE_PARTITIONS_MBEAN = "kafka.controller:type=KafkaController,name=OfflinePartitionsCount";
 
   static final Set<String> TRACKED_METRICS = Set.of(
     "MessagesInPerSec",
@@ -67,6 +72,11 @@ public class RmiBrokerJmxClient implements BrokerJmxClient {
 
   private static final ObjectName QUERY_OBJECT_NAME = createObjectName(BROKER_TOPIC_METRICS_QUERY);
   private static final ObjectName APP_INFO_OBJECT_NAME = createObjectName(APP_INFO_QUERY);
+  private static final ObjectName REQUEST_HANDLER_IDLE_OBJECT_NAME = createObjectName(REQUEST_HANDLER_IDLE_MBEAN);
+  private static final ObjectName NETWORK_PROCESSOR_IDLE_OBJECT_NAME = createObjectName(NETWORK_PROCESSOR_IDLE_MBEAN);
+  private static final ObjectName UNDER_REPLICATED_OBJECT_NAME = createObjectName(UNDER_REPLICATED_MBEAN);
+  private static final ObjectName UNDER_MIN_ISR_OBJECT_NAME = createObjectName(UNDER_MIN_ISR_MBEAN);
+  private static final ObjectName OFFLINE_PARTITIONS_OBJECT_NAME = createObjectName(OFFLINE_PARTITIONS_MBEAN);
 
   private final JmxMetricsProperties properties;
   private final ConcurrentHashMap<String, JMXConnector> connectorCache = new ConcurrentHashMap<>();
@@ -171,7 +181,56 @@ public class RmiBrokerJmxClient implements BrokerJmxClient {
 
     final var brokerTotal = hasBrokerTotal ? brokerTotalBuilder.build() : summedTopics;
     final String kafkaVersion = readKafkaVersion(connection);
-    return new BrokerMetricsResult(brokerTotal, perTopicMetrics, kafkaVersion);
+    final BrokerHealthMetrics healthMetrics = readBrokerHealthMetrics(connection);
+    return new BrokerMetricsResult(brokerTotal, perTopicMetrics, kafkaVersion, healthMetrics);
+  }
+
+  private static BrokerHealthMetrics readBrokerHealthMetrics(MBeanServerConnection connection) {
+    final Double requestHandlerIdle = readDoubleAttribute(connection, REQUEST_HANDLER_IDLE_OBJECT_NAME, "OneMinuteRate", "Value");
+    final Double networkProcessorIdle = readDoubleAttribute(connection, NETWORK_PROCESSOR_IDLE_OBJECT_NAME, "Value", "OneMinuteRate");
+    final Long underReplicated = readLongAttribute(connection, UNDER_REPLICATED_OBJECT_NAME, "Value");
+    final Long underMinIsr = readLongAttribute(connection, UNDER_MIN_ISR_OBJECT_NAME, "Value");
+    final Long offlinePartitions = readLongAttribute(connection, OFFLINE_PARTITIONS_OBJECT_NAME, "Value");
+    return new BrokerHealthMetrics(
+      requestHandlerIdle,
+      networkProcessorIdle,
+      underReplicated,
+      underMinIsr,
+      offlinePartitions
+    );
+  }
+
+  private static Double readDoubleAttribute(MBeanServerConnection connection, ObjectName objectName, String... attributeNames) {
+    for (String attrName : attributeNames) {
+      try {
+        final Object raw = connection.getAttribute(objectName, attrName);
+        if (raw instanceof Number number) {
+          final double val = number.doubleValue();
+          if (Double.isFinite(val)) {
+            return val;
+          }
+        }
+      } catch (InstanceNotFoundException e) {
+        return null;
+      } catch (Exception ex) {
+        LOG.debug("Unable to read attribute {} from {}: {}", attrName, objectName, ex.getMessage());
+      }
+    }
+    return null;
+  }
+
+  private static Long readLongAttribute(MBeanServerConnection connection, ObjectName objectName, String attributeName) {
+    try {
+      final Object raw = connection.getAttribute(objectName, attributeName);
+      if (raw instanceof Number number) {
+        return number.longValue();
+      }
+    } catch (InstanceNotFoundException e) {
+      return null;
+    } catch (Exception ex) {
+      LOG.debug("Unable to read attribute {} from {}: {}", attributeName, objectName, ex.getMessage());
+    }
+    return null;
   }
 
   private static String readKafkaVersion(MBeanServerConnection connection) {

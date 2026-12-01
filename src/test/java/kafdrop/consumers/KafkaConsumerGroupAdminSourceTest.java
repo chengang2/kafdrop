@@ -3,6 +3,7 @@ package kafdrop.consumers;
 import kafdrop.config.KafkaConfiguration;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.ConsumerGroupDescription;
+import org.apache.kafka.clients.admin.DescribeConsumerGroupsOptions;
 import org.apache.kafka.clients.admin.DescribeConsumerGroupsResult;
 import org.apache.kafka.clients.admin.DescribeTopicsResult;
 import org.apache.kafka.clients.admin.GroupListing;
@@ -126,6 +127,43 @@ final class KafkaConsumerGroupAdminSourceTest {
     assertEquals("Classic", ordersGroup.type());
     assertEquals(1, ordersGroup.memberCount());
     assertEquals(40L, ordersGroup.committedOffsets().get(tp0));
+  }
+
+  @Test
+  void describeGroupReturnsStateCoordinatorMembersAndPartitionOwners() {
+    final var adminClient = mock(AdminClient.class);
+    final var tp0 = new TopicPartition("orders-topic", 0);
+    final var tp1 = new TopicPartition("orders-topic", 1);
+    final var member1 = new MemberDescription("m-1", Optional.of("inst-1"), "order-svc-1", "/10.0.0.21", new MemberAssignment(Set.of(tp0, tp1)));
+    final var desc = new ConsumerGroupDescription(
+      "orders-group",
+      false,
+      List.of(member1),
+      "cooperative-sticky",
+      GroupType.CLASSIC,
+      GroupState.STABLE,
+      new Node(2, "10.0.0.2", 9092),
+      Set.of(),
+      Optional.empty(),
+      Optional.empty()
+    );
+    final var describeResult = mock(DescribeConsumerGroupsResult.class);
+    when(describeResult.describedGroups()).thenReturn(Map.of("orders-group", KafkaFuture.completedFuture(desc)));
+    when(adminClient.describeConsumerGroups(anyCollection(), any(DescribeConsumerGroupsOptions.class))).thenReturn(describeResult);
+
+    final var source = new KafkaConsumerGroupAdminSource(new KafkaConfiguration(), adminClient);
+    final var detail = source.describeGroup("orders-group");
+
+    assertEquals("Stable", detail.getState());
+    assertEquals("badge-success", detail.getStateBadgeClass());
+    assertEquals("cooperative-sticky", detail.getPartitionAssignor());
+    assertEquals(2, detail.getCoordinatorId());
+    assertEquals("10.0.0.2:9092", detail.getCoordinatorEndpoint());
+    assertEquals(1, detail.getMemberCount());
+    assertEquals("10.0.0.21", detail.getMembers().get(0).getHost());
+    assertEquals("order-svc-1 (10.0.0.21)", detail.getOwner("orders-topic", 0).getDisplayOwner());
+    assertEquals("order-svc-1 (10.0.0.21)", detail.getOwner("orders-topic", 1).getDisplayOwner());
+    assertEquals("orders-topic [0, 1]", detail.getMembers().get(0).getAssignedPartitionsSummary());
   }
 
   private static <T> KafkaFuture<T> failedFuture(Throwable throwable) {

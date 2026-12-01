@@ -29,6 +29,10 @@ import java.util.Set;
 public interface ConsumerGroupAdminSource {
   RawConsumerClusterData loadAll();
 
+  default ConsumerGroupDetailVO describeGroup(String groupId) {
+    return null;
+  }
+
   record RawGroupInfo(
     String groupId,
     String state,

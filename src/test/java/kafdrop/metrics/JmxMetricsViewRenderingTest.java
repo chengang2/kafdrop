@@ -146,14 +146,17 @@ final class JmxMetricsViewRenderingTest {
       .addMetric("FailedProduceRequestsPerSec", MeterRates.ZERO)
       .build();
 
+    final var brokerHealth = new BrokerHealthMetrics(0.964, 0.245, 0L, 0L, 0L);
     final var snapshot = new ClusterJmxMetricsSnapshot(
       true,
       Instant.parse("2026-11-30T12:00:00Z"),
       sampleMetrics,
       Map.of("sample_orders_topic", sampleMetrics),
       Map.of(1, sampleMetrics),
+      Map.of(1, brokerHealth),
       Map.of(1, 1536L * 1024L * 1024L),
       Map.of("sample_orders_topic", 512L * 1024L * 1024L, "idle_topic", 0L),
+      Map.of("sample_orders_topic", Map.of(0, 512L * 1024L * 1024L)),
       Map.of(1, "3.7.0"),
       List.of(BrokerJmxStatus.reachable(1, "10.0.0.1", 9999)),
       null
@@ -196,6 +199,14 @@ final class JmxMetricsViewRenderingTest {
       .andReturn().getResponse().getContentAsString();
     assertThat(brokerHtml)
       .contains("id=\"broker-metrics\"")
+      .contains("id=\"broker-health-table\"")
+      .contains("Request handler idle (1 min)")
+      .contains("96.4%")
+      .contains("Network processor idle")
+      .contains("text-warning\">24.5%</td>")
+      .contains("Under-replicated partitions")
+      .contains("Under min-ISR partitions")
+      .contains("Offline partitions")
       .contains("JMX Port")
       .contains("9999")
       .contains("Log size")
@@ -215,6 +226,11 @@ final class JmxMetricsViewRenderingTest {
       .andReturn().getResponse().getContentAsString();
     assertThat(detailHtml)
       .contains("id=\"topic-metrics\"")
+      .contains("id=\"topic-broker-distribution-table\"")
+      .contains("Partitions by Broker")
+      .contains("Broker 1")
+      .contains("Broker 2")
+      .contains("Log<br>Size")
       .contains("Log size")
       .contains("512 MB")
       .contains("Messages in /sec")

@@ -15,7 +15,9 @@
 -->
 <#import "/spring.ftl" as spring />
 <#import "lib/template.ftlh" as template>
-<@template.header "Broker List"/>
+<@template.header "Broker List">
+    <link type="text/css" rel="stylesheet" href="<@spring.url '/css/cluster-overview.css'/>"/>
+</@template.header>
 
 <script src="<@spring.url '/js/powerFilter.js'/>"></script>
 <script src="<@spring.url '/js/topic-table-sort.js'/>"></script>
@@ -57,104 +59,105 @@
 
     <div id="brokers">
         <h3><i class="fa fa-server"></i> Brokers</h3>
-        <table class="table table-bordered">
-            <thead>
-            <tr>
-                <th><i class="fa fa-tag"></i>&nbsp;&nbsp;ID</th>
-                <th><i class="fa fa-laptop"></i>&nbsp;&nbsp;Host</th>
-                <th><i class="fa fa-plug"></i>&nbsp;&nbsp;Port</th>
-                <th><i class="fa fa-server"></i>&nbsp;&nbsp;Rack</th>
-                <th><i class="fa fa-trophy"></i>&nbsp;&nbsp;Controller</th>
-                <th>
-                    <i class="fa fa-pie-chart"></i>&nbsp;&nbsp;Number of partitions (% of total)
-                    <a title="# of partitions this broker is the leader for"
-                       data-toggle="tooltip" data-placement="top" href="#">
-                        <i class="fa fa-question-circle"></i>
-                    </a>
-                </th>
-                <#if (jmxMetricsEnabled!false)>
-                    <th><i class="fa fa-plug"></i>&nbsp;&nbsp;JMX Port</th>
-                    <th class="text-right">
-                        Messages In/Sec
-                        <a title="1-minute incoming message rate on this broker (JMX MessagesInPerSec)"
-                           data-toggle="tooltip" data-placement="top" href="#">
-                            <i class="fa fa-question-circle"></i>
-                        </a>
-                    </th>
-                    <th class="text-right">
-                        Bytes In/Sec
-                        <a title="1-minute incoming byte rate on this broker (JMX BytesInPerSec)"
-                           data-toggle="tooltip" data-placement="top" href="#">
-                            <i class="fa fa-question-circle"></i>
-                        </a>
-                    </th>
-                    <th class="text-right">
-                        Bytes Out/Sec
-                        <a title="1-minute outgoing byte rate on this broker (JMX BytesOutPerSec)"
-                           data-toggle="tooltip" data-placement="top" href="#">
-                            <i class="fa fa-question-circle"></i>
-                        </a>
-                    </th>
-                    <th class="text-right">
-                        Size
-                        <a title="Total log disk size across all replicas on this broker (DescribeLogDirs)"
-                           data-toggle="tooltip" data-placement="top" href="#">
-                            <i class="fa fa-question-circle"></i>
-                        </a>
-                    </th>
-                </#if>
-            </tr>
-            </thead>
-            <tbody>
-            <#if brokers?size == 0>
+        <div class="table-responsive brokers-table-wrap">
+            <table id="brokers-table" class="table table-bordered table-hover">
+                <thead>
                 <tr>
-                    <td class="danger text-danger" colspan="${(jmxMetricsEnabled!false)?then(11, 8)}"><i class="fa fa-warning"></i> No brokers available</td>
-                </tr>
-            <#elseif missingBrokerIds?size gt 0>
-                <tr>
-                    <td class="danger text-danger" colspan="${(jmxMetricsEnabled!false)?then(11, 8)}"><i class="fa fa-warning"></i> Missing
-                        brokers: <#list missingBrokerIds as b>${b}<#if b_has_next>, </#if></#list></td>
-                </tr>
-            </#if>
-            <#list brokers as b>
-                <tr>
-                    <td><a href="<@spring.url '/broker/${b.id}'/>"><i class="fa fa-info-circle fa-lg"></i> ${b.id}</a></td>
-                    <td>${b.host?if_exists}</td>
-                    <td>${b.port?string}</td>
-                    <td><#if b.rack??>${b.rack}<#else>-</#if></td>
-                    <td><@template.yn (kraftQuorum??)?then(kraftQuorum.isBrokerController(b.id, b.controller), b.controller)/></td>
-                    <td>${(clusterSummary.getBrokerLeaderPartitionCount(b.id))!0}
-                        (${(clusterSummary.getBrokerLeaderPartitionRatio(b.id))?string.percent})
-                    </td>
+                    <th><i class="fa fa-tag"></i>ID</th>
+                    <th><i class="fa fa-laptop"></i>Host</th>
+                    <th class="text-center"><i class="fa fa-plug"></i>Port</th>
+                    <th class="text-center"><i class="fa fa-server"></i>Rack</th>
+                    <th class="text-center"><i class="fa fa-trophy"></i>Controller</th>
+                    <th class="text-right">
+                        <i class="fa fa-pie-chart"></i>Partitions (%)
+                        <a title="Number of partitions this broker is the leader for (% of total)"
+                           data-toggle="tooltip" data-placement="top" href="#">
+                            <i class="fa fa-question-circle"></i>
+                        </a>
+                    </th>
                     <#if (jmxMetricsEnabled!false)>
-                        <#if jmxMetricsSnapshot?? && (jmxMetricsSnapshot.getStatusForBroker(b.id))??>
-                            <#assign bStatus = jmxMetricsSnapshot.getStatusForBroker(b.id)>
-                            <td <#if !bStatus.isReachable()>class="warning" title="${bStatus.errorMessage!'unreachable'}"</#if>>
-                                <#if bStatus.jmxPort??>${bStatus.jmxPort?string}<#else>-</#if>
-                            </td>
-                        <#else>
-                            <td class="text-muted">-</td>
-                        </#if>
-                        <#if jmxMetricsSnapshot?? && (jmxMetricsSnapshot.getMetricsForBroker(b.id))??>
-                            <#assign bm = jmxMetricsSnapshot.getMetricsForBroker(b.id)>
-                            <td class="text-right" title="${bm.messagesInPerSec.tooltip}">${bm.messagesInPerSec.formattedOneMinuteDecimal}</td>
-                            <td class="text-right" title="${bm.bytesInPerSec.tooltip}">${bm.bytesInPerSec.formattedOneMinuteRate}</td>
-                            <td class="text-right" title="${bm.bytesOutPerSec.tooltip}">${bm.bytesOutPerSec.formattedOneMinuteRate}</td>
-                        <#else>
-                            <td class="text-right text-muted">-</td>
-                            <td class="text-right text-muted">-</td>
-                            <td class="text-right text-muted">-</td>
-                        </#if>
-                        <#if jmxMetricsSnapshot??>
-                            <td class="text-right" title="${jmxMetricsSnapshot.getExactBrokerLogSize(b.id)}">${jmxMetricsSnapshot.getFormattedBrokerLogSize(b.id)}</td>
-                        <#else>
-                            <td class="text-right text-muted">-</td>
-                        </#if>
+                        <th class="text-center"><i class="fa fa-plug"></i>JMX Port</th>
+                        <th class="text-right">
+                            Messages In/Sec
+                            <a title="1-minute incoming message rate on this broker (JMX MessagesInPerSec)"
+                               data-toggle="tooltip" data-placement="top" href="#">
+                                <i class="fa fa-question-circle"></i>
+                            </a>
+                        </th>
+                        <th class="text-right">
+                            Bytes In/Sec
+                            <a title="1-minute incoming byte rate on this broker (JMX BytesInPerSec)"
+                               data-toggle="tooltip" data-placement="top" href="#">
+                                <i class="fa fa-question-circle"></i>
+                            </a>
+                        </th>
+                        <th class="text-right">
+                            Bytes Out/Sec
+                            <a title="1-minute outgoing byte rate on this broker (JMX BytesOutPerSec)"
+                               data-toggle="tooltip" data-placement="top" href="#">
+                                <i class="fa fa-question-circle"></i>
+                            </a>
+                        </th>
+                        <th class="text-right">
+                            Size
+                            <a title="Total log disk size across all replicas on this broker (DescribeLogDirs)"
+                               data-toggle="tooltip" data-placement="top" href="#">
+                                <i class="fa fa-question-circle"></i>
+                            </a>
+                        </th>
                     </#if>
                 </tr>
-            </#list>
-            </tbody>
-        </table>
+                </thead>
+                <tbody>
+                <#if brokers?size == 0>
+                    <tr>
+                        <td class="danger text-danger" colspan="${(jmxMetricsEnabled!false)?then(11, 6)}"><i class="fa fa-warning"></i> No brokers available</td>
+                    </tr>
+                <#elseif missingBrokerIds?size gt 0>
+                    <tr>
+                        <td class="danger text-danger" colspan="${(jmxMetricsEnabled!false)?then(11, 6)}"><i class="fa fa-warning"></i> Missing
+                            brokers: <#list missingBrokerIds as b>${b}<#if b_has_next>, </#if></#list></td>
+                    </tr>
+                </#if>
+                <#list brokers as b>
+                    <#assign isController = (kraftQuorum??)?then(kraftQuorum.isBrokerController(b.id, b.controller), b.controller)>
+                    <tr>
+                        <td><a class="broker-id-link" href="<@spring.url '/broker/${b.id}'/>"><i class="fa fa-info-circle fa-lg"></i><span>${b.id}</span></a></td>
+                        <td class="broker-numeric">${b.host?if_exists}</td>
+                        <td class="text-center broker-numeric">${b.port?string}</td>
+                        <td class="text-center"><#if b.rack??>${b.rack}<#else><span class="text-muted">-</span></#if></td>
+                        <td class="text-center"><#if isController><span class="badge badge-success broker-controller-badge">Yes</span><#else><span class="text-muted">No</span></#if></td>
+                        <td class="text-right broker-numeric">${(clusterSummary.getBrokerLeaderPartitionCount(b.id))!0}<span class="broker-ratio">(${(clusterSummary.getBrokerLeaderPartitionRatio(b.id))?string.percent})</span></td>
+                        <#if (jmxMetricsEnabled!false)>
+                            <#if jmxMetricsSnapshot?? && (jmxMetricsSnapshot.getStatusForBroker(b.id))??>
+                                <#assign bStatus = jmxMetricsSnapshot.getStatusForBroker(b.id)>
+                                <td class="text-center broker-numeric<#if !bStatus.isReachable()> warning</#if>" <#if !bStatus.isReachable()>title="${bStatus.errorMessage!'unreachable'}"</#if>>
+                                    <#if bStatus.jmxPort??>${bStatus.jmxPort?string}<#else><span class="text-muted">-</span></#if>
+                                </td>
+                            <#else>
+                                <td class="text-center text-muted">-</td>
+                            </#if>
+                            <#if jmxMetricsSnapshot?? && (jmxMetricsSnapshot.getMetricsForBroker(b.id))??>
+                                <#assign bm = jmxMetricsSnapshot.getMetricsForBroker(b.id)>
+                                <td class="text-right broker-numeric" title="${bm.messagesInPerSec.tooltip}">${bm.messagesInPerSec.formattedOneMinuteDecimal}</td>
+                                <td class="text-right broker-numeric" title="${bm.bytesInPerSec.tooltip}">${bm.bytesInPerSec.formattedOneMinuteRate}</td>
+                                <td class="text-right broker-numeric" title="${bm.bytesOutPerSec.tooltip}">${bm.bytesOutPerSec.formattedOneMinuteRate}</td>
+                            <#else>
+                                <td class="text-right text-muted">-</td>
+                                <td class="text-right text-muted">-</td>
+                                <td class="text-right text-muted">-</td>
+                            </#if>
+                            <#if jmxMetricsSnapshot??>
+                                <td class="text-right broker-numeric broker-size-cell" title="${jmxMetricsSnapshot.getExactBrokerLogSize(b.id)}">${jmxMetricsSnapshot.getFormattedBrokerLogSize(b.id)}</td>
+                            <#else>
+                                <td class="text-right text-muted">-</td>
+                            </#if>
+                        </#if>
+                    </tr>
+                </#list>
+                </tbody>
+            </table>
+        </div>
     </div>
 
     <div id="topics">

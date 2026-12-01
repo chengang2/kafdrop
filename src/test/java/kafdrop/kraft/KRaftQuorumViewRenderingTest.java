@@ -103,7 +103,8 @@ final class KRaftQuorumViewRenderingTest {
       .contains("KRaft quorum")
       .contains("Active controller: <strong>Node 1</strong>")
       .contains("Leader epoch: <strong>7</strong>")
-      .contains("Voters: <strong>1, 2</strong>");
+      .contains("Voters: <strong>1, 2</strong>")
+      .contains("broker-controller-badge\">Yes</span>");
 
     // Broker 1 is the real KRaft leader (Yes), Broker 2 is overridden from Yes to No
     final String broker1Html = mockMvc.perform(get("/broker/1"))

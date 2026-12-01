@@ -1,0 +1,112 @@
+/*
+ * Copyright 2026 Kafdrop contributors.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ * http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
+@media (min-width: 1400px) {
+    .container {
+        max-width: 1360px;
+    }
+}
+
+@media (min-width: 1600px) {
+    .container {
+        max-width: 1480px;
+    }
+}
+
+#brokers {
+    margin-top: 1.5rem;
+    margin-bottom: 1.5rem;
+}
+
+#brokers .brokers-table-wrap {
+    border-radius: 4px;
+}
+
+#brokers-table {
+    margin-bottom: 0;
+    font-size: 0.9rem;
+}
+
+#brokers-table th,
+#brokers-table td {
+    white-space: nowrap;
+    vertical-align: middle;
+    padding: 0.55rem 0.65rem;
+}
+
+#brokers-table thead th {
+    background-color: rgba(255, 255, 255, 0.05);
+    border-bottom-width: 2px;
+    font-weight: 600;
+    font-size: 0.85rem;
+    color: #d7dee6;
+    letter-spacing: 0.01em;
+}
+
+#brokers-table thead th > i.fa {
+    color: #8b9bb0;
+    margin-right: 0.3rem;
+}
+
+#brokers-table thead th a[data-toggle="tooltip"] {
+    margin-left: 0.2rem;
+    opacity: 0.85;
+}
+
+#brokers-table thead th a[data-toggle="tooltip"]:hover {
+    opacity: 1;
+}
+
+#brokers-table tbody tr {
+    transition: background-color 0.12s ease;
+}
+
+#brokers-table tbody tr:hover {
+    background-color: rgba(255, 255, 255, 0.04);
+}
+
+#brokers-table .broker-id-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    font-weight: 600;
+}
+
+#brokers-table .broker-numeric {
+    font-variant-numeric: tabular-nums;
+}
+
+#brokers-table .broker-controller-badge {
+    font-size: 0.78rem;
+    font-weight: 600;
+    padding: 0.25em 0.55em;
+    letter-spacing: 0.02em;
+}
+
+#brokers-table .broker-ratio {
+    color: #99a6b5;
+    font-size: 0.85em;
+    margin-left: 0.25rem;
+}
+
+#brokers-table .broker-size-cell {
+    font-weight: 500;
+}
+
+#topics-table td.text-right {
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}

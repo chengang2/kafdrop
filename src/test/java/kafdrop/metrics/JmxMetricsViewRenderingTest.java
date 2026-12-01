@@ -159,6 +159,9 @@ final class JmxMetricsViewRenderingTest {
       .andExpect(status().isOk())
       .andReturn().getResponse().getContentAsString();
     assertThat(overviewHtml)
+      .contains("/css/cluster-overview.css")
+      .contains("id=\"brokers-table\"")
+      .contains("Partitions (%)")
       .contains("JMX Port")
       .contains("Messages In/Sec")
       .contains("Size")

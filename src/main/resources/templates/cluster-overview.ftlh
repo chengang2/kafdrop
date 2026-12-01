@@ -165,14 +165,14 @@
         <h3><i class="fa fa-database"></i> Topics&nbsp;&nbsp;&nbsp;<a href="<@spring.url '/consumers'/>"><i class="fa fa-users"></i> Consumers</a>&nbsp;&nbsp;&nbsp;<a href="<@spring.url '/acl'/>"><i class="fa fa-lock"></i> ACLs</a></h3>
         <div class="table-responsive topics-table-wrap">
             <table id="topics-table" class="table table-bordered table-hover"
-                   <#if (jmxMetricsEnabled!false) && (jmxDefaultSortByMessageRate!true)>data-default-sort-col="6" data-default-sort-dir="desc"</#if>>
+                   <#if (jmxMetricsEnabled!false) && (jmxDefaultSortByMessageRate!true)>data-default-sort-col="7" data-default-sort-dir="desc"</#if>>
                 <thead>
                 <tr>
                     <th class="sortable" data-sort-type="text" data-default-dir="asc">
                         Name <i class="fa fa-sort sort-icon"></i>
 
                         <span style="font-weight:normal;">
-                                &nbsp;<INPUT id='filter' size=20 NAME='searchRow' title='Just type to filter the rows'>&nbsp;
+                                &nbsp;<INPUT id='filter' size=16 NAME='searchRow' title='Just type to filter the rows'>&nbsp;
                             <span id="rowCount"></span>
                         </span>
                     </th>
@@ -209,6 +209,13 @@
                     </th>
                     <#if (jmxMetricsEnabled!false)>
                         <th class="sortable text-right" data-sort-type="number" data-default-dir="desc">
+                            Size
+                            <a title="Total log disk size across all replicas of this topic (DescribeLogDirs)"
+                               data-toggle="tooltip" data-placement="top" href="#"
+                            ><i class="fa fa-question-circle"></i></a>
+                            <i class="fa fa-sort sort-icon"></i>
+                        </th>
+                        <th class="sortable text-right" data-sort-type="number" data-default-dir="desc">
                             Producer Message/Sec
                             <a title="1-minute incoming message rate (JMX MessagesInPerSec summed across brokers)"
                                data-toggle="tooltip" data-placement="top" href="#"
@@ -225,13 +232,6 @@
                         <th class="sortable text-right" data-sort-type="number" data-default-dir="desc">
                             Bytes Out/Sec
                             <a title="1-minute outgoing byte rate (JMX BytesOutPerSec summed across brokers)"
-                               data-toggle="tooltip" data-placement="top" href="#"
-                            ><i class="fa fa-question-circle"></i></a>
-                            <i class="fa fa-sort sort-icon"></i>
-                        </th>
-                        <th class="sortable text-right" data-sort-type="number" data-default-dir="desc">
-                            Size
-                            <a title="Total log disk size across all replicas of this topic (DescribeLogDirs)"
                                data-toggle="tooltip" data-placement="top" href="#"
                             ><i class="fa fa-question-circle"></i></a>
                             <i class="fa fa-sort sort-icon"></i>
@@ -267,6 +267,11 @@
                         <td class="text-right topic-numeric<#if t.underReplicatedPartitions?size gt 0> warning</#if>" data-sort-value="${t.underReplicatedPartitions?size?c}">${t.underReplicatedPartitions?size}</td>
                         <td class="text-center"><@template.yn t.config?size gt 0/></td>
                         <#if (jmxMetricsEnabled!false)>
+                            <#if jmxMetricsSnapshot?? && (jmxMetricsSnapshot.getTopicLogSizeBytes(t.name))??>
+                                <td class="text-right topic-numeric topic-size-cell" data-sort-value="${jmxMetricsSnapshot.getTopicLogSizeBytes(t.name)?c}" title="${jmxMetricsSnapshot.getExactTopicLogSize(t.name)}">${jmxMetricsSnapshot.getFormattedTopicLogSize(t.name)}</td>
+                            <#else>
+                                <td class="text-right text-muted" data-sort-value="-1">-</td>
+                            </#if>
                             <#if jmxMetricsSnapshot?? && jmxMetricsSnapshot.anyBrokerReachable>
                                 <#assign tm = jmxMetricsSnapshot.getMetricsForTopic(t.name)>
                                 <td class="text-right topic-numeric" data-sort-value="${tm.messagesInPerSec.oneMinuteRate?c}" title="${tm.messagesInPerSec.tooltip}">${tm.messagesInPerSec.formattedOneMinuteDecimal}</td>
@@ -275,11 +280,6 @@
                             <#else>
                                 <td class="text-right text-muted" data-sort-value="-1">-</td>
                                 <td class="text-right text-muted" data-sort-value="-1">-</td>
-                                <td class="text-right text-muted" data-sort-value="-1">-</td>
-                            </#if>
-                            <#if jmxMetricsSnapshot?? && (jmxMetricsSnapshot.getTopicLogSizeBytes(t.name))??>
-                                <td class="text-right topic-numeric topic-size-cell" data-sort-value="${jmxMetricsSnapshot.getTopicLogSizeBytes(t.name)?c}" title="${jmxMetricsSnapshot.getExactTopicLogSize(t.name)}">${jmxMetricsSnapshot.getFormattedTopicLogSize(t.name)}</td>
-                            <#else>
                                 <td class="text-right text-muted" data-sort-value="-1">-</td>
                             </#if>
                         </#if>

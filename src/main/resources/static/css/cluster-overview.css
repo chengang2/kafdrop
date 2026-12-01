@@ -113,13 +113,13 @@
 
 #topics-table {
     margin-bottom: 0;
-    font-size: 0.9rem;
+    font-size: 0.875rem;
 }
 
 #topics-table th,
 #topics-table td {
     vertical-align: middle;
-    padding: 0.55rem 0.65rem;
+    padding: 0.55rem 0.55rem;
 }
 
 #topics-table thead th {
@@ -160,7 +160,7 @@
 }
 
 #topics-table #filter {
-    width: 190px;
+    width: 140px;
     padding: 2px 6px;
     font-size: 0.85rem;
     border-radius: 3px;

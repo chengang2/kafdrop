@@ -180,11 +180,16 @@ final class JmxMetricsViewRenderingTest {
       .contains("Bytes Out/Sec")
       .contains("Replicas")
       .contains("text-warning font-weight-bold\" data-sort-value=\"1\"")
-      .contains("data-default-sort-col=\"6\"")
+      .contains("data-default-sort-col=\"7\"")
       .contains("1683.19")
       .contains("799k")
       .contains("811k")
       .contains("1/1 brokers reachable");
+
+    final int topicsTableStart = overviewHtml.indexOf("id=\"topics-table\"");
+    assertThat(topicsTableStart).isGreaterThan(0);
+    final String topicsSection = overviewHtml.substring(topicsTableStart);
+    assertThat(topicsSection.indexOf("Size")).isLessThan(topicsSection.indexOf("Producer Message/Sec"));
 
     final String brokerHtml = mockMvc.perform(get("/broker/1"))
       .andExpect(status().isOk())

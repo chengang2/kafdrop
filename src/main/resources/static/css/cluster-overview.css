@@ -26,6 +26,11 @@
     }
 }
 
+#cluster-overview table td:first-child {
+    white-space: nowrap;
+    width: 1%;
+}
+
 #brokers {
     margin-top: 1.5rem;
     margin-bottom: 1.5rem;

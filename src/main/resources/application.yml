@@ -33,7 +33,7 @@ management:
       base-path: /actuator
       exposure.include: "*"
   server:
-    port: 9000
+    port: ${MANAGEMENT_SERVER_PORT:${server.port:9000}}
 
 kafdrop.monitor:
   clientId: Kafdrop

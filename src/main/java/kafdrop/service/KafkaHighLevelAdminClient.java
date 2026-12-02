@@ -21,6 +21,7 @@ import org.apache.kafka.common.acl.AclBindingFilter;
 import org.apache.kafka.common.config.ConfigResource;
 import org.apache.kafka.common.config.ConfigResource.Type;
 import org.apache.kafka.common.errors.GroupAuthorizationException;
+import org.apache.kafka.common.errors.GroupIdNotFoundException;
 import org.apache.kafka.common.errors.SecurityDisabledException;
 import org.apache.kafka.common.errors.TopicAuthorizationException;
 import org.apache.kafka.common.errors.UnsupportedVersionException;
@@ -44,10 +45,12 @@ import java.util.stream.Collectors;
 @Service
 public final class KafkaHighLevelAdminClient {
   private static final Logger LOG = LoggerFactory.getLogger(KafkaHighLevelAdminClient.class);
+  private static final int GROUP_OFFSET_BATCH_SIZE = 100;
 
   private final KafkaConfiguration kafkaConfiguration;
 
   private AdminClient adminClient;
+  private volatile boolean listGroupsByTypeSupported = true;
 
   public KafkaHighLevelAdminClient(KafkaConfiguration kafkaConfiguration) {
     this.kafkaConfiguration = kafkaConfiguration;
@@ -92,24 +95,33 @@ public final class KafkaHighLevelAdminClient {
   Set<String> listConsumerGroups() {
     final Collection<GroupListing> groupListing = new ArrayList<>();
     try {
-      ListGroupsOptions options = new ListGroupsOptions();
-      options.withTypes(Set.of(GroupType.CLASSIC, GroupType.CONSUMER, GroupType.STREAMS));
-
-      var result = adminClient.listGroups(options);
-      groupListing.addAll(result.valid().get());
-      var errors = result.errors().get();
-      // Listing groups by type needs ListGroups v5. Older brokers only have classic groups, so list them all,
-      // keeping the groups that brokers supporting v5 already returned.
-      if (errors.stream().anyMatch(UnsupportedVersionException.class::isInstance)) {
-        errors.stream()
-          .filter(error -> !(error instanceof UnsupportedVersionException))
-          .forEach(error -> LOG.warn("Error listing consumer groups", error));
-        LOG.debug("Broker does not support listing groups by type; listing all groups");
-        result = adminClient.listGroups();
+      if (!listGroupsByTypeSupported) {
+        final var result = adminClient.listGroups();
         groupListing.addAll(result.valid().get());
-        errors = result.errors().get();
+        result.errors().get().forEach(error -> LOG.warn("Error listing consumer groups", error));
+      } else {
+        ListGroupsOptions options = new ListGroupsOptions();
+        options.withTypes(Set.of(GroupType.CLASSIC, GroupType.CONSUMER, GroupType.STREAMS));
+
+        var result = adminClient.listGroups(options);
+        groupListing.addAll(result.valid().get());
+        var errors = result.errors().get();
+        // Listing groups by type needs ListGroups v5. Older brokers only have classic groups, so list them all,
+        // keeping the groups that brokers supporting v5 already returned.
+        if (errors.stream().anyMatch(UnsupportedVersionException.class::isInstance)) {
+          errors.stream()
+            .filter(error -> !(error instanceof UnsupportedVersionException))
+            .forEach(error -> LOG.warn("Error listing consumer groups", error));
+          if (groupListing.isEmpty()) {
+            listGroupsByTypeSupported = false;
+          }
+          LOG.debug("Broker does not support listing groups by type; listing all groups");
+          result = adminClient.listGroups();
+          groupListing.addAll(result.valid().get());
+          errors = result.errors().get();
+        }
+        errors.forEach(error -> LOG.warn("Error listing consumer groups", error));
       }
-      errors.forEach(error -> LOG.warn("Error listing consumer groups", error));
     } catch (InterruptedException | ExecutionException e) {
       throw new KafkaAdminClientException(e);
     }
@@ -123,17 +135,34 @@ public final class KafkaHighLevelAdminClient {
   }
 
   Map<String, Map<TopicPartition, OffsetAndMetadata>> listConsumerGroupOffsetsBatch(Set<String> groupIds) {
-    if (groupIds.isEmpty()) {
+    return listConsumerGroupOffsetsBatch(groupIds, null);
+  }
+
+  Map<String, Map<TopicPartition, OffsetAndMetadata>> listConsumerGroupOffsetsBatch(
+    Set<String> groupIds,
+    Collection<TopicPartition> topicPartitions) {
+    if (groupIds == null || groupIds.isEmpty()) {
       return Collections.emptyMap();
     }
 
-    final var groupSpecs = groupIds.stream()
-      .collect(Collectors.toMap(Function.identity(), ignored -> new ListConsumerGroupOffsetsSpec()));
-    final var result = adminClient.listConsumerGroupOffsets(groupSpecs);
+    final var groupList = new ArrayList<>(groupIds);
+    final var offsetsByGroup = new HashMap<String, Map<TopicPartition, OffsetAndMetadata>>(groupList.size(), 1f);
+    final boolean filterPartitions = topicPartitions != null && !topicPartitions.isEmpty();
 
-    final var offsetsByGroup = new HashMap<String, Map<TopicPartition, OffsetAndMetadata>>(groupIds.size(), 1f);
-    for (var groupId : groupIds) {
-      offsetsByGroup.put(groupId, getGroupOffsets(result, groupId));
+    for (int i = 0; i < groupList.size(); i += GROUP_OFFSET_BATCH_SIZE) {
+      final var batch = groupList.subList(i, Math.min(i + GROUP_OFFSET_BATCH_SIZE, groupList.size()));
+      final var groupSpecs = batch.stream()
+        .collect(Collectors.toMap(
+          Function.identity(),
+          ignored -> filterPartitions
+            ? new ListConsumerGroupOffsetsSpec().topicPartitions(topicPartitions)
+            : new ListConsumerGroupOffsetsSpec()
+        ));
+      final var result = adminClient.listConsumerGroupOffsets(groupSpecs);
+
+      for (var groupId : batch) {
+        offsetsByGroup.put(groupId, getGroupOffsets(result, groupId));
+      }
     }
 
     return offsetsByGroup;
@@ -147,8 +176,8 @@ public final class KafkaHighLevelAdminClient {
       Thread.currentThread().interrupt();
       throw new KafkaAdminClientException(e);
     } catch (ExecutionException e) {
-      if (e.getCause() instanceof GroupAuthorizationException) {
-        LOG.info("Not authorized to view consumer group {}; skipping", groupId);
+      if (e.getCause() instanceof GroupAuthorizationException || e.getCause() instanceof GroupIdNotFoundException) {
+        LOG.debug("Skipping consumer group {} offsets: {}", groupId, e.getCause().getMessage());
         return Collections.emptyMap();
       } else {
         throw new KafkaAdminClientException(e);

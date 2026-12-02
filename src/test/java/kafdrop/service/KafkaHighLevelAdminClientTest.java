@@ -3,10 +3,16 @@ package kafdrop.service;
 import kafdrop.config.KafkaConfiguration;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.GroupListing;
+import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsResult;
+import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsSpec;
 import org.apache.kafka.clients.admin.ListGroupsOptions;
 import org.apache.kafka.clients.admin.ListGroupsResult;
+import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.KafkaFuture;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.errors.GroupIdNotFoundException;
 import org.apache.kafka.common.errors.UnsupportedVersionException;
+import org.apache.kafka.common.internals.KafkaFutureImpl;
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.LogEvent;
@@ -95,6 +101,38 @@ final class KafkaHighLevelAdminClientTest {
       "Expected the first attempt's unrelated error to be logged");
     assertTrue(warnings.stream().noneMatch(e -> e.getThrown() instanceof UnsupportedVersionException),
       "Expected the UnsupportedVersionException that triggers the fallback not to be logged as a warning");
+  }
+
+  @Test
+  void remembersLegacyBrokerWithoutListGroupsV5AndFiltersOffsetsByTopicPartitions() {
+    final var byType = result(List.of(), List.of(new UnsupportedVersionException("ListGroups v4")));
+    final var all = result(List.of(group("g1")), List.of());
+    when(adminClient.listGroups(any(ListGroupsOptions.class))).thenReturn(byType);
+    when(adminClient.listGroups()).thenReturn(all);
+
+    assertEquals(Set.of("g1"), client.listConsumerGroups());
+    assertEquals(Set.of("g1"), client.listConsumerGroups());
+    // Second call skips listGroups(options) completely
+    verify(adminClient, org.mockito.Mockito.times(1)).listGroups(any(ListGroupsOptions.class));
+    verify(adminClient, org.mockito.Mockito.times(2)).listGroups();
+
+    final var tp0 = new TopicPartition("orders", 0);
+    final var offsetsResult = mock(ListConsumerGroupOffsetsResult.class);
+    when(offsetsResult.partitionsToOffsetAndMetadata("g1"))
+      .thenReturn(KafkaFuture.completedFuture(java.util.Map.of(tp0, new OffsetAndMetadata(42L))));
+    final var notFound = new KafkaFutureImpl<java.util.Map<TopicPartition, OffsetAndMetadata>>();
+    notFound.completeExceptionally(new GroupIdNotFoundException("gone"));
+    when(offsetsResult.partitionsToOffsetAndMetadata("deleted-group")).thenReturn(notFound);
+
+    @SuppressWarnings("unchecked")
+    final org.mockito.ArgumentCaptor<java.util.Map<String, ListConsumerGroupOffsetsSpec>> specsCaptor =
+      org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+    when(adminClient.listConsumerGroupOffsets(specsCaptor.capture())).thenReturn(offsetsResult);
+
+    final var offsets = client.listConsumerGroupOffsetsBatch(Set.of("g1", "deleted-group"), List.of(tp0));
+    assertEquals(42L, offsets.get("g1").get(tp0).offset());
+    assertTrue(offsets.get("deleted-group").isEmpty());
+    assertEquals(List.of(tp0), List.copyOf(specsCaptor.getValue().get("g1").topicPartitions()));
   }
 
   private static List<LogEvent> captureWarnings(Runnable action) {

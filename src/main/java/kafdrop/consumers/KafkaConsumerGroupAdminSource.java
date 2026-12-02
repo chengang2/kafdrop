@@ -79,6 +79,7 @@ public class KafkaConsumerGroupAdminSource implements ConsumerGroupAdminSource {
 
   private final KafkaConfiguration kafkaConfiguration;
   private volatile AdminClient adminClient;
+  private volatile boolean listGroupsByTypeSupported = true;
 
   @Autowired
   public KafkaConsumerGroupAdminSource(KafkaConfiguration kafkaConfiguration) {
@@ -266,6 +267,15 @@ public class KafkaConsumerGroupAdminSource implements ConsumerGroupAdminSource {
   private Map<String, GroupListing> listAllGroups(AdminClient client) {
     final var listingsById = new LinkedHashMap<String, GroupListing>();
     try {
+      if (!listGroupsByTypeSupported) {
+        final var fallbackResult = client.listGroups();
+        for (var listing : fallbackResult.valid().get()) {
+          listingsById.putIfAbsent(listing.groupId(), listing);
+        }
+        fallbackResult.errors().get().forEach(err -> LOG.warn("Error listing consumer groups", err));
+        return listingsById;
+      }
+
       final var options = new ListGroupsOptions()
         .withTypes(Set.of(GroupType.CLASSIC, GroupType.CONSUMER, GroupType.STREAMS));
       var result = client.listGroups(options);
@@ -277,6 +287,9 @@ public class KafkaConsumerGroupAdminSource implements ConsumerGroupAdminSource {
         final var errors = result.errors().get();
         if (errors.stream().anyMatch(UnsupportedVersionException.class::isInstance)) {
           needsFallback = true;
+          if (listingsById.isEmpty()) {
+            listGroupsByTypeSupported = false;
+          }
           errors.stream()
             .filter(err -> !(err instanceof UnsupportedVersionException))
             .forEach(err -> LOG.warn("Error listing consumer groups", err));
@@ -286,6 +299,9 @@ public class KafkaConsumerGroupAdminSource implements ConsumerGroupAdminSource {
       } catch (ExecutionException e) {
         if (e.getCause() instanceof UnsupportedVersionException) {
           needsFallback = true;
+          if (listingsById.isEmpty()) {
+            listGroupsByTypeSupported = false;
+          }
         } else {
           throw e;
         }

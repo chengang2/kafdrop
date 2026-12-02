@@ -41,6 +41,7 @@ import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.header.Headers;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -69,11 +70,20 @@ public final class KafkaMonitorImpl implements KafkaMonitor {
 
   private final KafkaHighLevelProducer highLevelProducer;
 
+  private final TopicConsumerGroupIndex topicConsumerGroupIndex;
+
+  @Autowired
   public KafkaMonitorImpl(KafkaHighLevelConsumer highLevelConsumer, KafkaHighLevelAdminClient highLevelAdminClient,
-                          KafkaHighLevelProducer highLevelProducer) {
+                          KafkaHighLevelProducer highLevelProducer, TopicConsumerGroupIndex topicConsumerGroupIndex) {
     this.highLevelConsumer = highLevelConsumer;
     this.highLevelAdminClient = highLevelAdminClient;
     this.highLevelProducer = highLevelProducer;
+    this.topicConsumerGroupIndex = topicConsumerGroupIndex;
+  }
+
+  KafkaMonitorImpl(KafkaHighLevelConsumer highLevelConsumer, KafkaHighLevelAdminClient highLevelAdminClient,
+                   KafkaHighLevelProducer highLevelProducer) {
+    this(highLevelConsumer, highLevelAdminClient, highLevelProducer, null);
   }
 
   @Override
@@ -248,7 +258,11 @@ public final class KafkaMonitorImpl implements KafkaMonitor {
   @Override
   public List<ConsumerVO> getConsumersByTopics(Collection<TopicVO> topicVos) {
     final var topics = topicVos.stream().map(TopicVO::getName).collect(Collectors.toSet());
-    final var consumerGroupOffsets = getConsumerOffsets(topics);
+    final var targetPartitions = topicVos.stream()
+      .flatMap(topicVo -> topicVo.getPartitions().stream()
+        .map(partition -> new TopicPartition(topicVo.getName(), partition.getId())))
+      .toList();
+    final var consumerGroupOffsets = getConsumerOffsets(topics, targetPartitions);
     LOG.debug("consumerGroupOffsets: {}", consumerGroupOffsets);
     LOG.debug("topicVos: {}", topicVos);
     return convert(consumerGroupOffsets, topicVos);
@@ -418,9 +432,25 @@ public final class KafkaMonitorImpl implements KafkaMonitor {
     return Collections.singletonList(resolveOffsets(groupId));
   }
 
-  private List<ConsumerGroupOffsets> getConsumerOffsets(Set<String> topics) {
-    final var consumerGroups = highLevelAdminClient.listConsumerGroups();
-    final var offsetsByGroup = highLevelAdminClient.listConsumerGroupOffsetsBatch(consumerGroups);
+  private List<ConsumerGroupOffsets> getConsumerOffsets(Set<String> topics, List<TopicPartition> targetPartitions) {
+    final Optional<Set<String>> indexedGroups = topicConsumerGroupIndex != null
+      ? topicConsumerGroupIndex.findCandidateGroups(topics)
+      : Optional.empty();
+
+    final Map<String, Map<TopicPartition, OffsetAndMetadata>> offsetsByGroup;
+    if (indexedGroups.isPresent()) {
+      final Set<String> candidateGroups = indexedGroups.get();
+      if (candidateGroups.isEmpty()) {
+        return Collections.emptyList();
+      }
+      offsetsByGroup = highLevelAdminClient.listConsumerGroupOffsetsBatch(candidateGroups, targetPartitions);
+    } else {
+      final var consumerGroups = highLevelAdminClient.listConsumerGroups();
+      offsetsByGroup = highLevelAdminClient.listConsumerGroupOffsetsBatch(consumerGroups);
+      if (topicConsumerGroupIndex != null) {
+        topicConsumerGroupIndex.recordFullScan(offsetsByGroup);
+      }
+    }
     return offsetsByGroup.entrySet().stream()
       .map(entry -> new ConsumerGroupOffsets(entry.getKey(), entry.getValue()))
       .map(offsets -> offsets.forTopics(topics))

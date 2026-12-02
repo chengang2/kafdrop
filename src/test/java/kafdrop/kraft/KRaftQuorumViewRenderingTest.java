@@ -138,7 +138,8 @@ final class KRaftQuorumViewRenderingTest {
       .andReturn().getResponse().getContentAsString();
 
     assertThat(overviewHtml)
-      .contains("Active controller: <strong>Node 101</strong> <span class=\"text-muted\">(10.0.0.1:9093)</span>")
+      .contains("Active controller: <strong title=\"10.0.0.1:9093\">Node 101</strong>")
+      .doesNotContain("Node 101</strong> <span class=\"text-muted\">(10.0.0.1:9093)</span>")
       .contains("<strong>101</strong> <span class=\"text-muted\">(10.0.0.1:9093)</span>")
       .contains("<strong>102</strong> <span class=\"text-muted\">(10.0.0.2:9093)</span>")
       .contains("<strong>103</strong> <span class=\"text-muted\">(10.0.0.3:9093)</span>")

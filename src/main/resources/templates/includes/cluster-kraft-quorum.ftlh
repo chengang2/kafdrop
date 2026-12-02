@@ -17,7 +17,7 @@
     <tr>
         <td><i class="fa fa-sitemap"></i>&nbsp;&nbsp;KRaft quorum</td>
         <td <#if kraftQuorum.leaderId lt 0>class="warning"</#if>>
-            Active controller: <strong><#if kraftQuorum.leaderId gte 0>Node ${kraftQuorum.leaderId}<#else>None (electing)</#if></strong><#if kraftQuorum.leaderEndpoint??> <span class="text-muted">(${kraftQuorum.leaderEndpoint})</span></#if>
+            Active controller: <strong<#if kraftQuorum.leaderEndpoint??> title="${kraftQuorum.leaderEndpoint}"</#if>><#if kraftQuorum.leaderId gte 0>Node ${kraftQuorum.leaderId}<#else>None (electing)</#if></strong>
             &nbsp;|&nbsp;
             Leader epoch: <strong>${kraftQuorum.leaderEpoch}</strong>
             &nbsp;|&nbsp;

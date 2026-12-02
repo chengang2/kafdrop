@@ -21,9 +21,14 @@ import kafdrop.config.KafkaConfiguration;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.ConsumerGroupDescription;
 import org.apache.kafka.clients.admin.DescribeConsumerGroupsOptions;
+import org.apache.kafka.clients.admin.DescribeConsumerGroupsResult;
+import org.apache.kafka.clients.admin.DescribeTopicsOptions;
 import org.apache.kafka.clients.admin.GroupListing;
+import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsOptions;
+import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsResult;
 import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsSpec;
 import org.apache.kafka.clients.admin.ListGroupsOptions;
+import org.apache.kafka.clients.admin.ListOffsetsOptions;
 import org.apache.kafka.clients.admin.MemberDescription;
 import org.apache.kafka.clients.admin.OffsetSpec;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -74,6 +79,8 @@ public class KafkaConsumerGroupAdminSource implements ConsumerGroupAdminSource {
   private static final int GROUP_BATCH_SIZE = 100;
   private static final int TOPIC_BATCH_SIZE = 200;
   private static final int PARTITION_OFFSET_BATCH_SIZE = 1_000;
+  private static final int BATCH_RPC_TIMEOUT_MS = 15_000;
+  private static final long BATCH_FUTURE_TIMEOUT_MS = 18_000L;
   private static final int DETAIL_RPC_TIMEOUT_MS = 3_000;
   private static final long DETAIL_FUTURE_TIMEOUT_MS = 4_000L;
 
@@ -110,18 +117,25 @@ public class KafkaConsumerGroupAdminSource implements ConsumerGroupAdminSource {
 
   @Override
   public RawConsumerClusterData loadAll() {
+    final long totalStartMs = System.currentTimeMillis();
     final var client = getAdminClient();
+
+    final long listStartMs = System.currentTimeMillis();
     final Map<String, GroupListing> listingsById = listAllGroups(client);
+    final long listMs = System.currentTimeMillis() - listStartMs;
     if (listingsById.isEmpty()) {
       return new RawConsumerClusterData(List.of(), Map.of(), Map.of());
     }
 
     final var groupIds = new ArrayList<>(listingsById.keySet());
-    final Map<String, ConsumerGroupDescription> descriptions = describeGroupsBatch(client, groupIds);
-    final Map<String, Map<TopicPartition, Long>> offsetsByGroup = listOffsetsByGroupBatch(client, groupIds);
+    final long groupMetaStartMs = System.currentTimeMillis();
+    final var groupMeta = fetchGroupDescriptionsAndOffsetsConcurrently(client, groupIds);
+    final long groupMetaMs = System.currentTimeMillis() - groupMetaStartMs;
+    final Map<String, ConsumerGroupDescription> descriptions = groupMeta.descriptions();
+    final Map<String, Map<TopicPartition, Long>> offsetsByGroup = groupMeta.offsetsByGroup();
 
     final var referencedTopics = new HashSet<String>();
-    final var referencedPartitions = new HashSet<TopicPartition>();
+    final var committedPartitions = new HashSet<TopicPartition>();
     final var rawGroups = new ArrayList<RawGroupInfo>(groupIds.size());
 
     for (var groupId : groupIds) {
@@ -142,11 +156,10 @@ public class KafkaConsumerGroupAdminSource implements ConsumerGroupAdminSource {
 
       for (var tp : committedOffsets.keySet()) {
         referencedTopics.add(tp.topic());
-        referencedPartitions.add(tp);
+        committedPartitions.add(tp);
       }
       for (var tp : assignedPartitions) {
         referencedTopics.add(tp.topic());
-        referencedPartitions.add(tp);
       }
 
       rawGroups.add(new RawGroupInfo(
@@ -159,11 +172,28 @@ public class KafkaConsumerGroupAdminSource implements ConsumerGroupAdminSource {
       ));
     }
 
+    final long topicsStartMs = System.currentTimeMillis();
     final Map<String, Integer> topicPartitionCounts = describeTopicPartitionCounts(client, referencedTopics);
-    final Set<TopicPartition> existingPartitions = referencedPartitions.stream()
+    final long topicsMs = System.currentTimeMillis() - topicsStartMs;
+
+    final Set<TopicPartition> existingCommittedPartitions = committedPartitions.stream()
       .filter(tp -> topicPartitionCounts.containsKey(tp.topic()))
       .collect(Collectors.toSet());
-    final Map<TopicPartition, Long> latestOffsets = fetchLatestOffsetsBatch(client, existingPartitions);
+
+    final long offsetsStartMs = System.currentTimeMillis();
+    final Map<TopicPartition, Long> latestOffsets = fetchLatestOffsetsBatch(client, existingCommittedPartitions);
+    final long offsetsMs = System.currentTimeMillis() - offsetsStartMs;
+
+    final long totalMs = System.currentTimeMillis() - totalStartMs;
+    if (totalMs >= 2_000L) {
+      LOG.info("Loaded consumer overview ({} groups, {} topics, {} partitions) in {}ms [listGroups={}ms, describeAndOffsets={}ms, describeTopics={}ms, listOffsets={}ms]",
+        groupIds.size(), referencedTopics.size(), existingCommittedPartitions.size(),
+        totalMs, listMs, groupMetaMs, topicsMs, offsetsMs);
+    } else {
+      LOG.debug("Loaded consumer overview ({} groups, {} topics, {} partitions) in {}ms [listGroups={}ms, describeAndOffsets={}ms, describeTopics={}ms, listOffsets={}ms]",
+        groupIds.size(), referencedTopics.size(), existingCommittedPartitions.size(),
+        totalMs, listMs, groupMetaMs, topicsMs, offsetsMs);
+    }
 
     return new RawConsumerClusterData(rawGroups, topicPartitionCounts, latestOffsets);
   }
@@ -324,66 +354,104 @@ public class KafkaConsumerGroupAdminSource implements ConsumerGroupAdminSource {
     return listingsById;
   }
 
-  private Map<String, ConsumerGroupDescription> describeGroupsBatch(AdminClient client, List<String> groupIds) {
-    final var result = new HashMap<String, ConsumerGroupDescription>(groupIds.size());
-    for (var batch : partitionList(groupIds, GROUP_BATCH_SIZE)) {
-      final var described = client.describeConsumerGroups(batch).describedGroups();
-      for (var entry : described.entrySet()) {
-        final String groupId = entry.getKey();
-        try {
-          final var description = entry.getValue().get();
-          if (description != null) {
-            result.put(groupId, description);
-          }
-        } catch (InterruptedException e) {
-          Thread.currentThread().interrupt();
-          throw new IllegalStateException("Failed to load consumer group metadata from Kafka", e);
-        } catch (ExecutionException e) {
-          final Throwable cause = e.getCause();
-          if (cause instanceof GroupAuthorizationException || cause instanceof GroupIdNotFoundException) {
-            LOG.debug("Skipping group description for {}: {}", groupId, cause.getMessage());
-          } else {
-            LOG.warn("Failed to describe consumer group {}: {}", groupId, cause != null ? cause.getMessage() : e.getMessage());
-          }
-        }
-      }
-    }
-    return result;
-  }
+  /**
+   * Fires both {@code describeConsumerGroups} and {@code listConsumerGroupOffsets} concurrently
+   * before awaiting their futures so Kafka's AdminClient pipelines coordinator lookups and group
+   * RPCs in parallel instead of waiting sequentially, with bounded per-batch deadlines.
+   */
+  private GroupMetadataBatch fetchGroupDescriptionsAndOffsetsConcurrently(AdminClient client, List<String> groupIds) {
+    final var descriptions = new HashMap<String, ConsumerGroupDescription>(groupIds.size());
+    final var offsetsByGroup = new HashMap<String, Map<TopicPartition, Long>>(groupIds.size());
 
-  private Map<String, Map<TopicPartition, Long>> listOffsetsByGroupBatch(AdminClient client, List<String> groupIds) {
-    final var result = new HashMap<String, Map<TopicPartition, Long>>(groupIds.size());
-    for (var batch : partitionList(groupIds, GROUP_BATCH_SIZE)) {
+    final var batches = partitionList(groupIds, GROUP_BATCH_SIZE);
+    final var describeResults = new ArrayList<DescribeConsumerGroupsResult>(batches.size());
+    final var offsetResults = new ArrayList<ListConsumerGroupOffsetsResult>(batches.size());
+
+    final var describeOpts = new DescribeConsumerGroupsOptions().timeoutMs(BATCH_RPC_TIMEOUT_MS);
+    final var offsetOpts = new ListConsumerGroupOffsetsOptions().timeoutMs(BATCH_RPC_TIMEOUT_MS);
+
+    // Issue all async AdminClient calls up front so requests pipeline concurrently
+    for (var batch : batches) {
+      describeResults.add(client.describeConsumerGroups(batch, describeOpts));
       final var specs = batch.stream()
         .collect(Collectors.toMap(Function.identity(), ignored -> new ListConsumerGroupOffsetsSpec()));
-      final var offsetsResult = client.listConsumerGroupOffsets(specs);
-      for (var groupId : batch) {
-        try {
-          final Map<TopicPartition, OffsetAndMetadata> rawOffsets =
-            offsetsResult.partitionsToOffsetAndMetadata(groupId).get();
-          if (rawOffsets != null && !rawOffsets.isEmpty()) {
-            final var cleaned = new HashMap<TopicPartition, Long>(rawOffsets.size());
-            for (var entry : rawOffsets.entrySet()) {
-              if (entry.getValue() != null) {
-                cleaned.put(entry.getKey(), entry.getValue().offset());
-              }
+      offsetResults.add(client.listConsumerGroupOffsets(specs, offsetOpts));
+    }
+
+    final long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(BATCH_FUTURE_TIMEOUT_MS * Math.max(1, batches.size()));
+
+    for (int i = 0; i < batches.size(); i++) {
+      final var batch = batches.get(i);
+      final var described = describeResults.get(i);
+      if (described != null && described.describedGroups() != null) {
+        for (var entry : described.describedGroups().entrySet()) {
+          final String groupId = entry.getKey();
+          final long remainingMs = remainingMillis(deadlineNanos);
+          try {
+            final var description = entry.getValue().get(remainingMs, TimeUnit.MILLISECONDS);
+            if (description != null) {
+              descriptions.put(groupId, description);
             }
-            result.put(groupId, cleaned);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Failed to load consumer group metadata from Kafka", e);
+          } catch (TimeoutException e) {
+            LOG.warn("Timed out describing consumer group {}; skipping", groupId);
+          } catch (ExecutionException e) {
+            final Throwable cause = e.getCause();
+            if (cause instanceof GroupAuthorizationException || cause instanceof GroupIdNotFoundException) {
+              LOG.debug("Skipping group description for {}: {}", groupId, cause.getMessage());
+            } else {
+              LOG.warn("Failed to describe consumer group {}: {}", groupId, cause != null ? cause.getMessage() : e.getMessage());
+            }
           }
-        } catch (InterruptedException e) {
-          Thread.currentThread().interrupt();
-          throw new IllegalStateException("Failed to load consumer group metadata from Kafka", e);
-        } catch (ExecutionException e) {
-          final Throwable cause = e.getCause();
-          if (cause instanceof GroupAuthorizationException || cause instanceof GroupIdNotFoundException) {
-            LOG.debug("Skipping committed offsets for group {}: {}", groupId, cause.getMessage());
-          } else {
-            LOG.warn("Failed to list offsets for consumer group {}: {}", groupId, cause != null ? cause.getMessage() : e.getMessage());
+        }
+      }
+
+      final var offsetsResult = offsetResults.get(i);
+      if (offsetsResult != null) {
+        for (var groupId : batch) {
+          final long remainingMs = remainingMillis(deadlineNanos);
+          try {
+            final Map<TopicPartition, OffsetAndMetadata> rawOffsets =
+              offsetsResult.partitionsToOffsetAndMetadata(groupId).get(remainingMs, TimeUnit.MILLISECONDS);
+            if (rawOffsets != null && !rawOffsets.isEmpty()) {
+              final var cleaned = new HashMap<TopicPartition, Long>(rawOffsets.size());
+              for (var entry : rawOffsets.entrySet()) {
+                if (entry.getValue() != null) {
+                  cleaned.put(entry.getKey(), entry.getValue().offset());
+                }
+              }
+              offsetsByGroup.put(groupId, cleaned);
+            }
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Failed to load consumer group metadata from Kafka", e);
+          } catch (TimeoutException e) {
+            LOG.warn("Timed out listing offsets for consumer group {}; skipping", groupId);
+          } catch (ExecutionException e) {
+            final Throwable cause = e.getCause();
+            if (cause instanceof GroupAuthorizationException || cause instanceof GroupIdNotFoundException) {
+              LOG.debug("Skipping committed offsets for group {}: {}", groupId, cause.getMessage());
+            } else {
+              LOG.warn("Failed to list offsets for consumer group {}: {}", groupId, cause != null ? cause.getMessage() : e.getMessage());
+            }
           }
         }
       }
     }
-    return result;
+
+    return new GroupMetadataBatch(descriptions, offsetsByGroup);
+  }
+
+  private static long remainingMillis(long deadlineNanos) {
+    return Math.max(1L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
+  }
+
+  private record GroupMetadataBatch(
+    Map<String, ConsumerGroupDescription> descriptions,
+    Map<String, Map<TopicPartition, Long>> offsetsByGroup
+  ) {
   }
 
   private Map<String, Integer> describeTopicPartitionCounts(AdminClient client, Collection<String> topics) {
@@ -392,18 +460,22 @@ public class KafkaConsumerGroupAdminSource implements ConsumerGroupAdminSource {
     }
     final var counts = new HashMap<String, Integer>(topics.size());
     final var topicList = new ArrayList<>(topics);
+    final var describeOpts = new DescribeTopicsOptions().timeoutMs(BATCH_RPC_TIMEOUT_MS);
     for (var batch : partitionList(topicList, TOPIC_BATCH_SIZE)) {
-      final var values = client.describeTopics(batch).topicNameValues();
+      final long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(BATCH_FUTURE_TIMEOUT_MS);
+      final var values = client.describeTopics(batch, describeOpts).topicNameValues();
       for (var entry : values.entrySet()) {
         final String topic = entry.getKey();
         try {
-          final var description = entry.getValue().get();
+          final var description = entry.getValue().get(remainingMillis(deadlineNanos), TimeUnit.MILLISECONDS);
           if (description != null) {
             counts.put(topic, description.partitions().size());
           }
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
           throw new IllegalStateException("Failed to load consumer group metadata from Kafka", e);
+        } catch (TimeoutException e) {
+          LOG.warn("Timed out describing topic {} for consumer overview", topic);
         } catch (ExecutionException e) {
           final Throwable cause = e.getCause();
           if (cause instanceof UnknownTopicOrPartitionException || cause instanceof TopicAuthorizationException) {
@@ -423,19 +495,23 @@ public class KafkaConsumerGroupAdminSource implements ConsumerGroupAdminSource {
     }
     final var latestOffsets = new HashMap<TopicPartition, Long>(partitions.size());
     final var partitionList = new ArrayList<>(partitions);
+    final var listOpts = new ListOffsetsOptions().timeoutMs(BATCH_RPC_TIMEOUT_MS);
     for (var batch : partitionList(partitionList, PARTITION_OFFSET_BATCH_SIZE)) {
+      final long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(BATCH_FUTURE_TIMEOUT_MS);
       final var specs = batch.stream()
         .collect(Collectors.toMap(Function.identity(), ignored -> OffsetSpec.latest()));
-      final var offsetsResult = client.listOffsets(specs);
+      final var offsetsResult = client.listOffsets(specs, listOpts);
       for (var tp : batch) {
         try {
-          final var info = offsetsResult.partitionResult(tp).get();
+          final var info = offsetsResult.partitionResult(tp).get(remainingMillis(deadlineNanos), TimeUnit.MILLISECONDS);
           if (info != null && info.offset() >= 0) {
             latestOffsets.put(tp, info.offset());
           }
         } catch (InterruptedException e) {
           Thread.currentThread().interrupt();
           throw new IllegalStateException("Failed to load consumer group metadata from Kafka", e);
+        } catch (TimeoutException e) {
+          LOG.warn("Timed out fetching latest offset for {}; marking lag unavailable", tp);
         } catch (ExecutionException e) {
           final Throwable cause = e.getCause();
           if (cause instanceof UnknownTopicOrPartitionException

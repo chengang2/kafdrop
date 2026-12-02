@@ -11,6 +11,9 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -179,6 +182,99 @@ final class ConsumerOverviewServiceTest {
     nowRef.set(Instant.parse("2026-12-01T06:00:20Z"));
     service.getSnapshot(false);
     verify(source, times(3)).loadAll();
+  }
+
+  @Test
+  void servesStaleSnapshotImmediatelyAndRefreshesInBackgroundWhenEnabled() throws Exception {
+    final var calls = new AtomicInteger();
+    final var secondLoadStarted = new CountDownLatch(1);
+    final var allowSecondLoad = new CountDownLatch(1);
+    final var secondLoadFinished = new CountDownLatch(1);
+
+    final var v1 = new ConsumerGroupAdminSource.RawConsumerClusterData(
+      List.of(new ConsumerGroupAdminSource.RawGroupInfo("group-v1", "Stable", "Classic", 1, Map.of(), Set.of())),
+      Map.of(),
+      Map.of()
+    );
+    final var v2 = new ConsumerGroupAdminSource.RawConsumerClusterData(
+      List.of(new ConsumerGroupAdminSource.RawGroupInfo("group-v2", "Stable", "Classic", 2, Map.of(), Set.of())),
+      Map.of(),
+      Map.of()
+    );
+
+    final ConsumerGroupAdminSource source = new ConsumerGroupAdminSource() {
+      @Override
+      public RawConsumerClusterData loadAll() {
+        final int n = calls.incrementAndGet();
+        if (n == 1) {
+          return v1;
+        }
+        secondLoadStarted.countDown();
+        try {
+          allowSecondLoad.await(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+        }
+        try {
+          return v2;
+        } finally {
+          secondLoadFinished.countDown();
+        }
+      }
+
+      @Override
+      public ConsumerGroupDetailVO describeGroup(String groupId) {
+        return null;
+      }
+    };
+
+    final var nowRef = new AtomicReference<>(Instant.parse("2026-12-01T06:00:00Z"));
+    final Clock mutableClock = new Clock() {
+      @Override
+      public java.time.ZoneId getZone() {
+        return ZoneOffset.UTC;
+      }
+
+      @Override
+      public Clock withZone(java.time.ZoneId zone) {
+        return this;
+      }
+
+      @Override
+      public Instant instant() {
+        return nowRef.get();
+      }
+    };
+
+    final var service = new ConsumerOverviewService(source, 10_000L, mutableClock, true);
+    service.start();
+    try {
+      final var initial = service.getSnapshot(false);
+      assertEquals(1, initial.getTotalConsumerCount());
+      assertEquals("group-v1", initial.getConsumers().get(0).getGroupId());
+
+      // Advance past TTL: getSnapshot(false) must return stale v1 immediately without blocking on v2
+      nowRef.set(Instant.parse("2026-12-01T06:00:25Z"));
+      final var stale = service.getSnapshot(false);
+      assertEquals("group-v1", stale.getConsumers().get(0).getGroupId());
+      assertTrue(secondLoadStarted.await(5, TimeUnit.SECONDS));
+
+      // Allow background refresh to finish and confirm cached snapshot switches to v2
+      allowSecondLoad.countDown();
+      assertTrue(secondLoadFinished.await(5, TimeUnit.SECONDS));
+
+      final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+      ConsumerOverviewSnapshot updated = service.getSnapshot(false);
+      while (!"group-v2".equals(updated.getConsumers().get(0).getGroupId()) && System.nanoTime() < deadline) {
+        Thread.sleep(10);
+        updated = service.getSnapshot(false);
+      }
+      assertEquals("group-v2", updated.getConsumers().get(0).getGroupId());
+      assertEquals(2, calls.get());
+    } finally {
+      allowSecondLoad.countDown();
+      service.shutdown();
+    }
   }
 
   @Test

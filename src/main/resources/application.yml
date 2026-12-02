@@ -58,7 +58,7 @@ jmx:
   default-sort-by-message-rate: ${JMX_DEFAULT_SORT_BY_MESSAGE_RATE:true}
 
 consumers:
-  cache-ttl-ms: ${CONSUMERS_CACHE_TTL_MS:10000}
+  cache-ttl-ms: ${CONSUMERS_CACHE_TTL_MS:30000}
   topic-index-ttl-ms: ${CONSUMERS_TOPIC_INDEX_TTL_MS:60000}
 
 kraft:

@@ -5,14 +5,18 @@ import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.ConsumerGroupDescription;
 import org.apache.kafka.clients.admin.DescribeConsumerGroupsOptions;
 import org.apache.kafka.clients.admin.DescribeConsumerGroupsResult;
+import org.apache.kafka.clients.admin.DescribeTopicsOptions;
 import org.apache.kafka.clients.admin.DescribeTopicsResult;
 import org.apache.kafka.clients.admin.GroupListing;
+import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsOptions;
 import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsResult;
 import org.apache.kafka.clients.admin.ListGroupsOptions;
 import org.apache.kafka.clients.admin.ListGroupsResult;
+import org.apache.kafka.clients.admin.ListOffsetsOptions;
 import org.apache.kafka.clients.admin.ListOffsetsResult;
 import org.apache.kafka.clients.admin.MemberAssignment;
 import org.apache.kafka.clients.admin.MemberDescription;
+import org.apache.kafka.clients.admin.OffsetSpec;
 import org.apache.kafka.clients.admin.TopicDescription;
 import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.GroupState;
@@ -25,6 +29,7 @@ import org.apache.kafka.common.errors.GroupAuthorizationException;
 import org.apache.kafka.common.errors.UnknownTopicOrPartitionException;
 import org.apache.kafka.common.errors.UnsupportedVersionException;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.util.Collection;
 import java.util.List;
@@ -38,10 +43,13 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.ArgumentMatchers.anyMap;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 final class KafkaConsumerGroupAdminSourceTest {
   @Test
+  @SuppressWarnings("unchecked")
   void fallsBackWhenBrokerLacksListGroupsV5AndSkipsUnauthorizedOrDeletedResources() {
     final var adminClient = mock(AdminClient.class);
 
@@ -59,10 +67,11 @@ final class KafkaConsumerGroupAdminSourceTest {
     when(fallbackResult.errors()).thenReturn(KafkaFuture.completedFuture(List.of()));
     when(adminClient.listGroups()).thenReturn(fallbackResult);
 
-    // DescribeConsumerGroups: orders-group succeeds, restricted-group throws GroupAuthorizationException
+    // DescribeConsumerGroups: orders-group succeeds (assigned tp0 + uncommitted tp1), restricted-group throws GroupAuthorizationException
     final var tp0 = new TopicPartition("orders-topic", 0);
+    final var tp1Uncommitted = new TopicPartition("orders-topic", 1);
     final var deletedTp = new TopicPartition("deleted-topic", 0);
-    final var member = new MemberDescription("m-1", Optional.empty(), "client-1", "10.0.0.1", new MemberAssignment(Set.of(tp0)));
+    final var member = new MemberDescription("m-1", Optional.empty(), "client-1", "10.0.0.1", new MemberAssignment(Set.of(tp0, tp1Uncommitted)));
     final var ordersDesc = new ConsumerGroupDescription(
       "orders-group",
       false,
@@ -80,9 +89,10 @@ final class KafkaConsumerGroupAdminSourceTest {
       "orders-group", KafkaFuture.completedFuture(ordersDesc),
       "restricted-group", failedFuture(new GroupAuthorizationException("Not authorized"))
     ));
-    when(adminClient.describeConsumerGroups(anyCollection())).thenReturn(describeGroupsResult);
+    when(adminClient.describeConsumerGroups(anyCollection(), any(DescribeConsumerGroupsOptions.class)))
+      .thenReturn(describeGroupsResult);
 
-    // Batch committed offsets
+    // Batch committed offsets (tp0 + deletedTp only; tp1Uncommitted has no committed offset)
     final var offsetsResult = mock(ListConsumerGroupOffsetsResult.class);
     when(offsetsResult.partitionsToOffsetAndMetadata("orders-group")).thenReturn(KafkaFuture.completedFuture(Map.of(
       tp0, new OffsetAndMetadata(40L),
@@ -90,34 +100,43 @@ final class KafkaConsumerGroupAdminSourceTest {
     )));
     when(offsetsResult.partitionsToOffsetAndMetadata("restricted-group"))
       .thenReturn(failedFuture(new GroupAuthorizationException("Not authorized")));
-    when(adminClient.listConsumerGroupOffsets(anyMap())).thenReturn(offsetsResult);
+    when(adminClient.listConsumerGroupOffsets(anyMap(), any(ListConsumerGroupOffsetsOptions.class)))
+      .thenReturn(offsetsResult);
 
-    // DescribeTopics: orders-topic exists (1 partition), deleted-topic missing
+    // DescribeTopics: orders-topic exists (2 partitions), deleted-topic missing
     final var topicDesc = new TopicDescription(
       "orders-topic",
       false,
-      List.of(new TopicPartitionInfo(0, new Node(1, "10.0.0.1", 9092), List.of(), List.of()))
+      List.of(
+        new TopicPartitionInfo(0, new Node(1, "10.0.0.1", 9092), List.of(), List.of()),
+        new TopicPartitionInfo(1, new Node(1, "10.0.0.1", 9092), List.of(), List.of())
+      )
     );
     final var describeTopicsResult = mock(DescribeTopicsResult.class);
     when(describeTopicsResult.topicNameValues()).thenReturn(Map.of(
       "orders-topic", KafkaFuture.completedFuture(topicDesc),
       "deleted-topic", failedFuture(new UnknownTopicOrPartitionException("Unknown topic"))
     ));
-    when(adminClient.describeTopics(anyCollection())).thenReturn(describeTopicsResult);
+    when(adminClient.describeTopics(anyCollection(), any(DescribeTopicsOptions.class)))
+      .thenReturn(describeTopicsResult);
 
-    // ListOffsets(latest) for existing partitions only
+    // ListOffsets(latest) for existing committed partitions only (not deleted topics or uncommitted assigned partitions)
     final var listOffsetsResult = mock(ListOffsetsResult.class);
     when(listOffsetsResult.partitionResult(tp0))
       .thenReturn(KafkaFuture.completedFuture(new ListOffsetsResult.ListOffsetsResultInfo(120L, 0L, Optional.empty())));
-    when(adminClient.listOffsets(anyMap())).thenReturn(listOffsetsResult);
+    when(adminClient.listOffsets(anyMap(), any(ListOffsetsOptions.class))).thenReturn(listOffsetsResult);
 
     final var source = new KafkaConsumerGroupAdminSource(new KafkaConfiguration(), adminClient);
     final var raw = source.loadAll();
 
     assertEquals(2, raw.groups().size());
-    assertEquals(Map.of("orders-topic", 1), raw.topicPartitionCounts());
+    assertEquals(Map.of("orders-topic", 2), raw.topicPartitionCounts());
     assertEquals(Map.of(tp0, 120L), raw.latestOffsets());
     assertFalse(raw.topicPartitionCounts().containsKey("deleted-topic"));
+
+    final ArgumentCaptor<Map<TopicPartition, OffsetSpec>> offsetSpecsCaptor = ArgumentCaptor.forClass(Map.class);
+    verify(adminClient).listOffsets(offsetSpecsCaptor.capture(), any(ListOffsetsOptions.class));
+    assertEquals(Set.of(tp0), offsetSpecsCaptor.getValue().keySet());
 
     final var ordersGroup = raw.groups().stream()
       .filter(g -> "orders-group".equals(g.groupId()))
@@ -127,6 +146,12 @@ final class KafkaConsumerGroupAdminSourceTest {
     assertEquals("Classic", ordersGroup.type());
     assertEquals(1, ordersGroup.memberCount());
     assertEquals(40L, ordersGroup.committedOffsets().get(tp0));
+    assertEquals(Set.of(tp0, tp1Uncommitted), ordersGroup.assignedPartitions());
+
+    // Second call skips unsupported ListGroups v5 probe and goes straight to legacy listGroups()
+    source.loadAll();
+    verify(adminClient, times(1)).listGroups(any(ListGroupsOptions.class));
+    verify(adminClient, times(2)).listGroups();
   }
 
   @Test

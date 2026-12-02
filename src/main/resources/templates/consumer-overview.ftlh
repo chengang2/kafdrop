@@ -85,7 +85,7 @@
 <div>
     <h2>
         <i class="fa fa-users"></i> Consumers
-        <a class="btn btn-outline-light btn-sm float-right mt-1" href="<@spring.url '/consumers?refresh=true'/>">
+        <a id="refreshConsumersBtn" class="btn btn-outline-light btn-sm float-right mt-1" href="<@spring.url '/consumers?refresh=true'/>">
             <i class="fa fa-refresh"></i> Refresh
         </a>
     </h2>
@@ -211,5 +211,10 @@
     $(document).ready(function () {
         $('#consumerFilter').focus();
         $('[data-toggle="tooltip"]').tooltip();
+        $('#refreshConsumersBtn').on('click', function () {
+            var $btn = $(this);
+            $btn.addClass('disabled').attr('aria-disabled', 'true');
+            $btn.find('i.fa-refresh').addClass('fa-spin');
+        });
     });
 </script>

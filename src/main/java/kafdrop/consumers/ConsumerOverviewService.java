@@ -16,7 +16,11 @@
 
 package kafdrop.consumers;
 
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import org.apache.kafka.common.TopicPartition;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
@@ -30,13 +34,25 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Builds and caches cluster-wide consumer group overview snapshots (coverage and lag per topic),
  * sorted by total lag descending by default.
+ *
+ * <p>Uses a lightweight background warm-up and stale-while-revalidate refresh so opening
+ * {@code /consumers} renders immediately from cache instead of blocking the browser thread,
+ * while explicit {@code Refresh} forces a synchronous reload.
  */
 @Service
 public class ConsumerOverviewService {
+  private static final Logger LOG = LoggerFactory.getLogger(ConsumerOverviewService.class);
+  private static final long INITIAL_WARMUP_DELAY_SECONDS = 5L;
+  private static final long FAILURE_RETRY_BACKOFF_MS = 15_000L;
+
   private static final Comparator<ConsumerOverviewTopicVO> TOPIC_ORDER = Comparator
     .comparingLong((ConsumerOverviewTopicVO t) -> t.isLagAvailable() ? t.getLag() : -1L).reversed()
     .thenComparing(ConsumerOverviewTopicVO::getTopic, String.CASE_INSENSITIVE_ORDER)
@@ -50,27 +66,59 @@ public class ConsumerOverviewService {
   private final ConsumerGroupAdminSource adminSource;
   private final long cacheTtlMs;
   private final Clock clock;
+  private final boolean enableBackgroundRefresh;
 
   private volatile ConsumerOverviewSnapshot cachedSnapshot;
+  private volatile Instant nextRetryAllowedAt = Instant.EPOCH;
   private final Object refreshLock = new Object();
+  private final AtomicBoolean asyncRefreshInFlight = new AtomicBoolean(false);
+  private ScheduledExecutorService refreshExecutor;
 
   @Autowired
   public ConsumerOverviewService(ConsumerGroupAdminSource adminSource,
-                                 @Value("${consumers.cache-ttl-ms:10000}") long cacheTtlMs) {
-    this(adminSource, cacheTtlMs, Clock.systemDefaultZone());
+                                 @Value("${consumers.cache-ttl-ms:30000}") long cacheTtlMs) {
+    this(adminSource, cacheTtlMs, Clock.systemDefaultZone(), true);
   }
 
   ConsumerOverviewService(ConsumerGroupAdminSource adminSource, long cacheTtlMs, Clock clock) {
+    this(adminSource, cacheTtlMs, clock, false);
+  }
+
+  ConsumerOverviewService(ConsumerGroupAdminSource adminSource,
+                          long cacheTtlMs,
+                          Clock clock,
+                          boolean enableBackgroundRefresh) {
     this.adminSource = adminSource;
     this.cacheTtlMs = Math.max(0L, cacheTtlMs);
     this.clock = clock;
+    this.enableBackgroundRefresh = enableBackgroundRefresh;
+  }
+
+  @PostConstruct
+  public void start() {
+    if (!enableBackgroundRefresh || cacheTtlMs <= 0L) {
+      return;
+    }
+    this.refreshExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
+      final var thread = new Thread(r, "kafdrop-consumers-refresh");
+      thread.setDaemon(true);
+      return thread;
+    });
+    refreshExecutor.schedule(this::runAsyncRefresh, INITIAL_WARMUP_DELAY_SECONDS, TimeUnit.SECONDS);
   }
 
   public ConsumerOverviewSnapshot getSnapshot(boolean forceRefresh) {
     final Instant now = Instant.now(clock);
     final ConsumerOverviewSnapshot current = cachedSnapshot;
-    if (!forceRefresh && isFresh(current, now)) {
-      return current;
+    if (!forceRefresh && current != null) {
+      if (isFresh(current, now)) {
+        return current;
+      }
+      if (enableBackgroundRefresh && refreshExecutor != null && !refreshExecutor.isShutdown()) {
+        // Stale-while-revalidate: serve immediately without spinning the browser and refresh in background
+        triggerAsyncRefresh();
+        return current;
+      }
     }
 
     synchronized (refreshLock) {
@@ -81,7 +129,59 @@ public class ConsumerOverviewService {
       }
       final ConsumerOverviewSnapshot fresh = buildSnapshot(adminSource.loadAll(), lockedNow);
       cachedSnapshot = fresh;
+      nextRetryAllowedAt = Instant.EPOCH;
       return fresh;
+    }
+  }
+
+  private void triggerAsyncRefresh() {
+    final ScheduledExecutorService executor = this.refreshExecutor;
+    if (executor == null || executor.isShutdown()) {
+      return;
+    }
+    if (Instant.now(clock).isBefore(nextRetryAllowedAt)) {
+      return;
+    }
+    if (!asyncRefreshInFlight.compareAndSet(false, true)) {
+      return;
+    }
+    try {
+      executor.execute(this::executeAsyncRefreshHoldingFlag);
+    } catch (RuntimeException ex) {
+      asyncRefreshInFlight.set(false);
+    }
+  }
+
+  private void runAsyncRefresh() {
+    if (!asyncRefreshInFlight.compareAndSet(false, true)) {
+      return;
+    }
+    executeAsyncRefreshHoldingFlag();
+  }
+
+  private void executeAsyncRefreshHoldingFlag() {
+    try {
+      synchronized (refreshLock) {
+        final Instant now = Instant.now(clock);
+        if (isFresh(cachedSnapshot, now)) {
+          return;
+        }
+        final ConsumerOverviewSnapshot fresh = buildSnapshot(adminSource.loadAll(), now);
+        cachedSnapshot = fresh;
+        nextRetryAllowedAt = Instant.EPOCH;
+      }
+    } catch (Throwable t) {
+      nextRetryAllowedAt = Instant.now(clock).plusMillis(FAILURE_RETRY_BACKOFF_MS);
+      LOG.debug("Background consumer overview refresh failed: {}", t.getMessage());
+    } finally {
+      asyncRefreshInFlight.set(false);
+    }
+  }
+
+  @PreDestroy
+  public void shutdown() {
+    if (refreshExecutor != null) {
+      refreshExecutor.shutdownNow();
     }
   }
 

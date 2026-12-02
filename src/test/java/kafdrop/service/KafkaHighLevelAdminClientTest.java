@@ -3,6 +3,7 @@ package kafdrop.service;
 import kafdrop.config.KafkaConfiguration;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.GroupListing;
+import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsOptions;
 import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsResult;
 import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsSpec;
 import org.apache.kafka.clients.admin.ListGroupsOptions;
@@ -11,6 +12,7 @@ import org.apache.kafka.clients.consumer.OffsetAndMetadata;
 import org.apache.kafka.common.KafkaFuture;
 import org.apache.kafka.common.TopicPartition;
 import org.apache.kafka.common.errors.GroupIdNotFoundException;
+import org.apache.kafka.common.errors.TimeoutException;
 import org.apache.kafka.common.errors.UnsupportedVersionException;
 import org.apache.kafka.common.internals.KafkaFutureImpl;
 import org.apache.logging.log4j.Level;
@@ -123,16 +125,56 @@ final class KafkaHighLevelAdminClientTest {
     final var notFound = new KafkaFutureImpl<java.util.Map<TopicPartition, OffsetAndMetadata>>();
     notFound.completeExceptionally(new GroupIdNotFoundException("gone"));
     when(offsetsResult.partitionsToOffsetAndMetadata("deleted-group")).thenReturn(notFound);
+    final var timedOut = new KafkaFutureImpl<java.util.Map<TopicPartition, OffsetAndMetadata>>();
+    timedOut.completeExceptionally(new TimeoutException("slow coordinator"));
+    when(offsetsResult.partitionsToOffsetAndMetadata("slow-group")).thenReturn(timedOut);
 
     @SuppressWarnings("unchecked")
     final org.mockito.ArgumentCaptor<java.util.Map<String, ListConsumerGroupOffsetsSpec>> specsCaptor =
       org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
-    when(adminClient.listConsumerGroupOffsets(specsCaptor.capture())).thenReturn(offsetsResult);
+    when(adminClient.listConsumerGroupOffsets(specsCaptor.capture(), any(ListConsumerGroupOffsetsOptions.class)))
+      .thenReturn(offsetsResult);
 
-    final var offsets = client.listConsumerGroupOffsetsBatch(Set.of("g1", "deleted-group"), List.of(tp0));
+    final var offsets = client.listConsumerGroupOffsetsBatch(Set.of("g1", "deleted-group", "slow-group"), List.of(tp0));
     assertEquals(42L, offsets.get("g1").get(tp0).offset());
     assertTrue(offsets.get("deleted-group").isEmpty());
-    assertEquals(List.of(tp0), List.copyOf(specsCaptor.getValue().get("g1").topicPartitions()));
+    assertTrue(offsets.get("slow-group").isEmpty());
+
+    // Legacy broker issues 1-group concurrent calls instead of a multi-group batch to avoid AdminApiDriver backoff
+    assertEquals(3, specsCaptor.getAllValues().size());
+    assertTrue(specsCaptor.getAllValues().stream().allMatch(m -> m.size() == 1));
+    final var g1Spec = specsCaptor.getAllValues().stream()
+      .filter(m -> m.containsKey("g1"))
+      .findFirst()
+      .orElseThrow()
+      .get("g1");
+    assertEquals(List.of(tp0), List.copyOf(g1Spec.topicPartitions()));
+  }
+
+  @Test
+  void usesBatchedOffsetFetchWhenBrokerSupportsModernGroupApis() {
+    final var byType = result(List.of(group("g1"), group("g2")), List.of());
+    when(adminClient.listGroups(any(ListGroupsOptions.class))).thenReturn(byType);
+    assertEquals(Set.of("g1", "g2"), client.listConsumerGroups());
+
+    final var tp0 = new TopicPartition("orders", 0);
+    final var offsetsResult = mock(ListConsumerGroupOffsetsResult.class);
+    when(offsetsResult.partitionsToOffsetAndMetadata("g1"))
+      .thenReturn(KafkaFuture.completedFuture(java.util.Map.of(tp0, new OffsetAndMetadata(10L))));
+    when(offsetsResult.partitionsToOffsetAndMetadata("g2"))
+      .thenReturn(KafkaFuture.completedFuture(java.util.Map.of(tp0, new OffsetAndMetadata(20L))));
+
+    @SuppressWarnings("unchecked")
+    final org.mockito.ArgumentCaptor<java.util.Map<String, ListConsumerGroupOffsetsSpec>> specsCaptor =
+      org.mockito.ArgumentCaptor.forClass(java.util.Map.class);
+    when(adminClient.listConsumerGroupOffsets(specsCaptor.capture(), any(ListConsumerGroupOffsetsOptions.class)))
+      .thenReturn(offsetsResult);
+
+    final var offsets = client.listConsumerGroupOffsetsBatch(Set.of("g1", "g2"), List.of(tp0));
+    assertEquals(10L, offsets.get("g1").get(tp0).offset());
+    assertEquals(20L, offsets.get("g2").get(tp0).offset());
+    assertEquals(1, specsCaptor.getAllValues().size());
+    assertEquals(Set.of("g1", "g2"), specsCaptor.getValue().keySet());
   }
 
   private static List<LogEvent> captureWarnings(Runnable action) {

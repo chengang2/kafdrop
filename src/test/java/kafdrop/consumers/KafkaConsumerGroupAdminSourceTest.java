@@ -10,6 +10,7 @@ import org.apache.kafka.clients.admin.DescribeTopicsResult;
 import org.apache.kafka.clients.admin.GroupListing;
 import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsOptions;
 import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsResult;
+import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsSpec;
 import org.apache.kafka.clients.admin.ListGroupsOptions;
 import org.apache.kafka.clients.admin.ListGroupsResult;
 import org.apache.kafka.clients.admin.ListOffsetsOptions;
@@ -137,6 +138,11 @@ final class KafkaConsumerGroupAdminSourceTest {
     final ArgumentCaptor<Map<TopicPartition, OffsetSpec>> offsetSpecsCaptor = ArgumentCaptor.forClass(Map.class);
     verify(adminClient).listOffsets(offsetSpecsCaptor.capture(), any(ListOffsetsOptions.class));
     assertEquals(Set.of(tp0), offsetSpecsCaptor.getValue().keySet());
+
+    // Legacy broker without ListGroups v5 uses concurrent 1-group OffsetFetch calls to avoid AdminApiDriver backoff
+    final ArgumentCaptor<Map<String, ListConsumerGroupOffsetsSpec>> groupOffsetSpecsCaptor = ArgumentCaptor.forClass(Map.class);
+    verify(adminClient, times(2)).listConsumerGroupOffsets(groupOffsetSpecsCaptor.capture(), any(ListConsumerGroupOffsetsOptions.class));
+    assertEquals(List.of(1, 1), groupOffsetSpecsCaptor.getAllValues().stream().map(Map::size).toList());
 
     final var ordersGroup = raw.groups().stream()
       .filter(g -> "orders-group".equals(g.groupId()))

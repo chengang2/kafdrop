@@ -188,12 +188,17 @@ public final class TopicConsumerGroupIndex {
       final var offsetsByGroup = fullScanSupplier.get();
       recordFullScan(offsetsByGroup);
       nextRetryAllowedAt = Instant.EPOCH;
-      LOG.debug("Refreshed topic-to-consumer-group index ({} groups) in {}ms",
-        offsetsByGroup != null ? offsetsByGroup.size() : 0,
-        System.currentTimeMillis() - startMs);
+      final long elapsedMs = System.currentTimeMillis() - startMs;
+      if (elapsedMs >= 2_000L) {
+        LOG.info("Refreshed topic-to-consumer-group index ({} groups) in {}ms",
+          offsetsByGroup != null ? offsetsByGroup.size() : 0, elapsedMs);
+      } else {
+        LOG.debug("Refreshed topic-to-consumer-group index ({} groups) in {}ms",
+          offsetsByGroup != null ? offsetsByGroup.size() : 0, elapsedMs);
+      }
     } catch (Throwable t) {
       nextRetryAllowedAt = Instant.now(clock).plusMillis(FAILURE_RETRY_BACKOFF_MS);
-      LOG.debug("Background refresh of topic-to-consumer-group index failed: {}", t.getMessage());
+      LOG.warn("Background refresh of topic-to-consumer-group index failed: {}", t.getMessage());
     } finally {
       refreshInFlight.set(false);
     }

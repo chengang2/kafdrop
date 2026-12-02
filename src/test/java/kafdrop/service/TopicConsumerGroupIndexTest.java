@@ -5,6 +5,7 @@ import kafdrop.model.TopicPartitionVO;
 import kafdrop.model.TopicVO;
 import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.GroupListing;
+import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsOptions;
 import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsResult;
 import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsSpec;
 import org.apache.kafka.clients.admin.ListGroupsOptions;
@@ -73,7 +74,7 @@ final class TopicConsumerGroupIndexTest {
 
     @SuppressWarnings("unchecked")
     final ArgumentCaptor<Map<String, ListConsumerGroupOffsetsSpec>> specsCaptor = ArgumentCaptor.forClass(Map.class);
-    when(adminClient.listConsumerGroupOffsets(specsCaptor.capture()))
+    when(adminClient.listConsumerGroupOffsets(specsCaptor.capture(), any(ListConsumerGroupOffsetsOptions.class)))
       .thenReturn(initialOffsets)
       .thenReturn(targetedOffsets);
 
@@ -107,7 +108,7 @@ final class TopicConsumerGroupIndexTest {
     // 3. Unused topic with zero indexed groups returns empty immediately with zero additional RPCs
     final var unusedResult = monitor.getConsumersByTopics(List.of(unusedTopic));
     assertTrue(unusedResult.isEmpty());
-    verify(adminClient, times(2)).listConsumerGroupOffsets(anyMap());
+    verify(adminClient, times(2)).listConsumerGroupOffsets(anyMap(), any(ListConsumerGroupOffsetsOptions.class));
   }
 
   @Test

@@ -6,6 +6,7 @@ import org.apache.kafka.clients.admin.AdminClient;
 import org.apache.kafka.clients.admin.Config;
 import org.apache.kafka.clients.admin.DeleteTopicsOptions;
 import org.apache.kafka.clients.admin.GroupListing;
+import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsOptions;
 import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsResult;
 import org.apache.kafka.clients.admin.ListConsumerGroupOffsetsSpec;
 import org.apache.kafka.clients.admin.ListGroupsOptions;
@@ -34,11 +35,14 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -46,11 +50,14 @@ import java.util.stream.Collectors;
 public final class KafkaHighLevelAdminClient {
   private static final Logger LOG = LoggerFactory.getLogger(KafkaHighLevelAdminClient.class);
   private static final int GROUP_OFFSET_BATCH_SIZE = 100;
+  private static final int GROUP_OFFSET_RPC_TIMEOUT_MS = 15_000;
+  private static final long GROUP_OFFSET_FUTURE_TIMEOUT_MS = 18_000L;
 
   private final KafkaConfiguration kafkaConfiguration;
 
   private AdminClient adminClient;
   private volatile boolean listGroupsByTypeSupported = true;
+  private volatile boolean batchedOffsetFetchSupported = true;
 
   public KafkaHighLevelAdminClient(KafkaConfiguration kafkaConfiguration) {
     this.kafkaConfiguration = kafkaConfiguration;
@@ -112,6 +119,7 @@ public final class KafkaHighLevelAdminClient {
           errors.stream()
             .filter(error -> !(error instanceof UnsupportedVersionException))
             .forEach(error -> LOG.warn("Error listing consumer groups", error));
+          batchedOffsetFetchSupported = false;
           if (groupListing.isEmpty()) {
             listGroupsByTypeSupported = false;
           }
@@ -148,24 +156,81 @@ public final class KafkaHighLevelAdminClient {
     final var groupList = new ArrayList<>(groupIds);
     final var offsetsByGroup = new HashMap<String, Map<TopicPartition, OffsetAndMetadata>>(groupList.size(), 1f);
     final boolean filterPartitions = topicPartitions != null && !topicPartitions.isEmpty();
+    final var options = new ListConsumerGroupOffsetsOptions().timeoutMs(GROUP_OFFSET_RPC_TIMEOUT_MS);
 
     for (int i = 0; i < groupList.size(); i += GROUP_OFFSET_BATCH_SIZE) {
       final var batch = groupList.subList(i, Math.min(i + GROUP_OFFSET_BATCH_SIZE, groupList.size()));
-      final var groupSpecs = batch.stream()
-        .collect(Collectors.toMap(
-          Function.identity(),
-          ignored -> filterPartitions
-            ? new ListConsumerGroupOffsetsSpec().topicPartitions(topicPartitions)
-            : new ListConsumerGroupOffsetsSpec()
-        ));
-      final var result = adminClient.listConsumerGroupOffsets(groupSpecs);
+      final boolean useBatchedOffsetFetch = batchedOffsetFetchSupported && batch.size() > 1;
+      final long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(GROUP_OFFSET_FUTURE_TIMEOUT_MS);
 
-      for (var groupId : batch) {
-        offsetsByGroup.put(groupId, getGroupOffsets(result, groupId));
+      if (useBatchedOffsetFetch) {
+        final var groupSpecs = batch.stream()
+          .collect(Collectors.toMap(
+            Function.identity(),
+            ignored -> filterPartitions
+              ? new ListConsumerGroupOffsetsSpec().topicPartitions(topicPartitions)
+              : new ListConsumerGroupOffsetsSpec()
+          ));
+        final var result = adminClient.listConsumerGroupOffsets(groupSpecs, options);
+
+        for (var groupId : batch) {
+          offsetsByGroup.put(groupId, getBatchGroupOffsets(result, groupId, deadlineNanos, true));
+        }
+      } else {
+        // Older brokers without batched OffsetFetch v8 hit kafka-clients 4.x AdminApiDriver's
+        // per-group exponential backoff when given a multi-group map. Issuing concurrent 1-group
+        // calls pipelines at wire speed with zero backoff.
+        final var perGroupResults = new LinkedHashMap<String, ListConsumerGroupOffsetsResult>(batch.size());
+        for (var groupId : batch) {
+          final var spec = filterPartitions
+            ? new ListConsumerGroupOffsetsSpec().topicPartitions(topicPartitions)
+            : new ListConsumerGroupOffsetsSpec();
+          perGroupResults.put(groupId, adminClient.listConsumerGroupOffsets(Map.of(groupId, spec), options));
+        }
+        for (var entry : perGroupResults.entrySet()) {
+          offsetsByGroup.put(entry.getKey(), getBatchGroupOffsets(entry.getValue(), entry.getKey(), deadlineNanos, false));
+        }
       }
     }
 
     return offsetsByGroup;
+  }
+
+  private Map<TopicPartition, OffsetAndMetadata> getBatchGroupOffsets(ListConsumerGroupOffsetsResult result,
+                                                                      String groupId,
+                                                                      long deadlineNanos,
+                                                                      boolean wasBatched) {
+    if (result == null) {
+      return Collections.emptyMap();
+    }
+    final long remainingMs = Math.max(1L, TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime()));
+    try {
+      final var offsets = result.partitionsToOffsetAndMetadata(groupId).get(remainingMs, TimeUnit.MILLISECONDS);
+      return offsets != null ? offsets : Collections.emptyMap();
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new KafkaAdminClientException(e);
+    } catch (TimeoutException e) {
+      if (wasBatched) {
+        batchedOffsetFetchSupported = false;
+      }
+      LOG.warn("Timed out listing consumer group {} offsets; skipping", groupId);
+      return Collections.emptyMap();
+    } catch (ExecutionException e) {
+      final Throwable cause = e.getCause();
+      if (cause instanceof GroupAuthorizationException || cause instanceof GroupIdNotFoundException) {
+        LOG.debug("Skipping consumer group {} offsets: {}", groupId, cause.getMessage());
+        return Collections.emptyMap();
+      } else if (cause instanceof org.apache.kafka.common.errors.TimeoutException) {
+        if (wasBatched) {
+          batchedOffsetFetchSupported = false;
+        }
+        LOG.warn("Timed out listing consumer group {} offsets: {}; skipping", groupId, cause.getMessage());
+        return Collections.emptyMap();
+      } else {
+        throw new KafkaAdminClientException(e);
+      }
+    }
   }
 
   private Map<TopicPartition, OffsetAndMetadata> getGroupOffsets(ListConsumerGroupOffsetsResult result,

@@ -87,6 +87,7 @@ public class KRaftQuorumService {
             raw.getHighWatermark(),
             raw.getVoterIds(),
             raw.getObserverIds(),
+            raw.getVoterEndpoints(),
             lockedNow
           );
           if (failureLogged) {

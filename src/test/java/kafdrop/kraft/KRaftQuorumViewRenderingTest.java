@@ -121,7 +121,16 @@ final class KRaftQuorumViewRenderingTest {
   @Test
   void kraftSeparatedModeShowsDedicatedControllerInOverviewAndNoOnAllBrokers() throws Exception {
     when(quorumService.getQuorumSnapshot()).thenReturn(
-      new KRaftQuorumSnapshot(true, 101, 12L, 800L, List.of(101, 102, 103), List.of(1, 2), Instant.parse("2026-12-01T06:00:00Z"))
+      new KRaftQuorumSnapshot(
+        true,
+        101,
+        12L,
+        800L,
+        List.of(101, 102, 103),
+        List.of(1, 2),
+        java.util.Map.of(101, "10.0.0.1:9093", 102, "10.0.0.2:9093", 103, "10.0.0.3:9093"),
+        Instant.parse("2026-12-01T06:00:00Z")
+      )
     );
 
     final String overviewHtml = mockMvc.perform(get("/"))
@@ -129,8 +138,10 @@ final class KRaftQuorumViewRenderingTest {
       .andReturn().getResponse().getContentAsString();
 
     assertThat(overviewHtml)
-      .contains("Active controller: <strong>Node 101</strong>")
-      .contains("Voters: <strong>101, 102, 103</strong>")
+      .contains("Active controller: <strong>Node 101</strong> <span class=\"text-muted\">(10.0.0.1:9093)</span>")
+      .contains("<strong>101</strong> <span class=\"text-muted\">(10.0.0.1:9093)</span>")
+      .contains("<strong>102</strong> <span class=\"text-muted\">(10.0.0.2:9093)</span>")
+      .contains("<strong>103</strong> <span class=\"text-muted\">(10.0.0.3:9093)</span>")
       .contains("Observers: 1, 2");
 
     final String broker2Html = mockMvc.perform(get("/broker/2"))

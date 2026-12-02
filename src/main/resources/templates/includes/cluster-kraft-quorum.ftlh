@@ -17,11 +17,11 @@
     <tr>
         <td><i class="fa fa-sitemap"></i>&nbsp;&nbsp;KRaft quorum</td>
         <td <#if kraftQuorum.leaderId lt 0>class="warning"</#if>>
-            Active controller: <strong>${kraftQuorum.formattedLeader}</strong>
+            Active controller: <strong><#if kraftQuorum.leaderId gte 0>Node ${kraftQuorum.leaderId}<#else>None (electing)</#if></strong><#if kraftQuorum.leaderEndpoint??> <span class="text-muted">(${kraftQuorum.leaderEndpoint})</span></#if>
             &nbsp;|&nbsp;
             Leader epoch: <strong>${kraftQuorum.leaderEpoch}</strong>
             &nbsp;|&nbsp;
-            Voters: <strong>${kraftQuorum.formattedVoters}</strong>
+            Voters: <#if kraftQuorum.voterEndpoints?size == 0><strong>${kraftQuorum.formattedVoters}</strong><#else><#list kraftQuorum.voterIds as vId><strong>${vId}</strong><#if (kraftQuorum.getEndpointForNode(vId))??> <span class="text-muted">(${kraftQuorum.getEndpointForNode(vId)})</span></#if><#if vId_has_next>, </#if></#list></#if>
             <#if kraftQuorum.observerIds?size gt 0>
                 &nbsp;|&nbsp;
                 Observers: ${kraftQuorum.formattedObservers}

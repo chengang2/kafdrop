@@ -151,9 +151,9 @@
                 <th class="sortable text-right" data-sort-type="number" data-default-dir="desc">
                     Topics <i class="fa fa-sort sort-icon"></i>
                 </th>
-                <th class="sortable text-right" data-sort-type="number" data-default-dir="desc">
+                <th class="sortable text-right" data-sort-type="number" data-default-dir="desc" data-sort-expired-first="true">
                     Total Lag
-                    <a title="Sum of partition lag across all topics with committed offsets (yellow: normal lag; red: committed offset behind First Offset / log retention)"
+                    <a title="Sum of partition lag across all topics with committed offsets (sorted by expired-offset anomalies first, then lag; yellow: normal lag; red: committed offset behind First Offset / log retention)"
                        data-toggle="tooltip" data-placement="top" href="#"
                     ><i class="fa fa-question-circle"></i></a>
                     <i class="fa fa-sort sort-icon"></i>
@@ -170,7 +170,9 @@
                 </tr>
             <#else>
                 <#list consumers as c>
-                    <tr class="consumer-row" data-has-lag="${(c.hasLag || c.hasExpiredOffset)?string('true', 'false')}">
+                    <tr class="consumer-row"
+                        data-has-lag="${(c.hasLag || c.hasExpiredOffset)?string('true', 'false')}"
+                        data-has-expired="${c.hasExpiredOffset?string('true', 'false')}">
                         <td class="consumer-group-cell" data-sort-value="${c.groupId}">
                             <#if c.hasCommittedOffsets>
                                 <a href="<@spring.url '/consumer/${c.groupId}'/>">${c.groupId}</a>

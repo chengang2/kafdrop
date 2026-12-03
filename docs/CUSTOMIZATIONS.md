@@ -51,7 +51,7 @@
 ### 6. Consumers 全集群总览与消费组详情增强
 - **全集群消费组总览页（`/consumers`）**：
   - 顶部汇总集群总消费组数、活跃数、更新时间、存在堆积的消费组数及集群总 Lag；
-  - 默认按 `Total Lag` 降序排列，所有列支持点击排序；
+  - 默认优先按异常状态（存在 `Consumer Offset < First Offset` 标红的消费组置顶）再按 `Total Lag` 降序排列，所有列支持点击排序；
   - 内置实时搜索框（支持空格分隔多条件 AND 匹配，支持 `!关键词` 排除语法，如 `!Empty`）以及 `Only lag > 0` 勾选筛选；
   - 每行展示消费组状态（`Stable` / `Empty` 等）、成员数、消费 Topic 数、总 Lag，以及每个 Topic 的分区覆盖率与分 Topic Lag；
   - **三色 Lag 状态分级与磁盘残余量对齐**：并发拉取每个已提交分区的 `EARLIEST`（`First Offset`）与 `LATEST`（`Last Offset`），当 `Consumer Offset < First Offset`（位点落后于日志保留期）时，Lag 与消费组详情页统一按磁盘残余量 `Last - First` 计算，并按三色高亮：**白色**（无延迟）、**土黄色**（正常延迟）、**红色加粗**（存在分区位点落后于 `First Offset` 并在顶部汇总与悬停提示越界分区数）。

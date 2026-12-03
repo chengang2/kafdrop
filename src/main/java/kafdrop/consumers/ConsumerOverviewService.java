@@ -54,12 +54,14 @@ public class ConsumerOverviewService {
   private static final long FAILURE_RETRY_BACKOFF_MS = 15_000L;
 
   private static final Comparator<ConsumerOverviewTopicVO> TOPIC_ORDER = Comparator
-    .comparingLong((ConsumerOverviewTopicVO t) -> t.isLagAvailable() ? t.getLag() : -1L).reversed()
+    .comparing(ConsumerOverviewTopicVO::isHasExpiredOffset, Comparator.reverseOrder())
+    .thenComparing(Comparator.comparingLong((ConsumerOverviewTopicVO t) -> t.isLagAvailable() ? t.getLag() : -1L).reversed())
     .thenComparing(ConsumerOverviewTopicVO::getTopic, String.CASE_INSENSITIVE_ORDER)
     .thenComparing(ConsumerOverviewTopicVO::getTopic);
 
   private static final Comparator<ConsumerOverviewVO> CONSUMER_ORDER = Comparator
-    .comparingLong(ConsumerOverviewVO::getSortLagValue).reversed()
+    .comparing(ConsumerOverviewVO::isHasExpiredOffset, Comparator.reverseOrder())
+    .thenComparing(Comparator.comparingLong(ConsumerOverviewVO::getSortLagValue).reversed())
     .thenComparing(ConsumerOverviewVO::getGroupId, String.CASE_INSENSITIVE_ORDER)
     .thenComparing(ConsumerOverviewVO::getGroupId);
 

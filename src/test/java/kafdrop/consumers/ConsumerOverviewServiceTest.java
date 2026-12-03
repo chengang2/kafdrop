@@ -145,30 +145,42 @@ final class ConsumerOverviewServiceTest {
   }
 
   @Test
-  void clampsExpiredOffsetLagToRetentionWindowAndFlagsThreeColorTiers() {
-    final var tpExpired = new TopicPartition("events-topic", 0);
+  void clampsExpiredOffsetLagToRetentionWindowAndSortsExpiredFirstThenByLag() {
+    final var tpExpiredSmall = new TopicPartition("events-topic", 0);
     final var tpNormal = new TopicPartition("events-topic", 1);
+    final var tpExpiredBig = new TopicPartition("big-expired-topic", 0);
+    final var tpHugeNormal = new TopicPartition("huge-normal-topic", 0);
     final var tpClean = new TopicPartition("clean-topic", 0);
 
     final var rawData = new ConsumerGroupAdminSource.RawConsumerClusterData(
       List.of(
-        // Committed offset (200) is behind First Offset (1000) on partition 0 -> clamped lag = 1500 - 1000 = 500, plus 20 on p1 = 520
+        // Normal lag within retention with HUGE lag (5,000) -> yellow, must sort AFTER red expired groups
         new ConsumerGroupAdminSource.RawGroupInfo(
-          "expired-group",
-          "Stable",
-          "Classic",
-          2,
-          Map.of(tpExpired, 200L, tpNormal, 1480L),
-          Set.of(tpExpired, tpNormal)
-        ),
-        // Normal lag within retention (1450 >= 1000) -> yellow
-        new ConsumerGroupAdminSource.RawGroupInfo(
-          "normal-lag-group",
+          "huge-normal-lag-group",
           "Stable",
           "Classic",
           1,
-          Map.of(tpNormal, 1450L),
-          Set.of(tpNormal)
+          Map.of(tpHugeNormal, 5000L),
+          Set.of(tpHugeNormal)
+        ),
+        // Red expired group with smaller total lag (520 on expired events-topic + 2,000 on normal huge-normal-topic = 2,520)
+        // Inside this group, expired events-topic (520) must sort BEFORE normal huge-normal-topic (2,000)
+        new ConsumerGroupAdminSource.RawGroupInfo(
+          "expired-small-group",
+          "Stable",
+          "Classic",
+          2,
+          Map.of(tpExpiredSmall, 200L, tpNormal, 1480L, tpHugeNormal, 8000L),
+          Set.of(tpExpiredSmall, tpNormal, tpHugeNormal)
+        ),
+        // Red expired group with larger total lag (4,000) -> must sort #1 before expired-small-group
+        new ConsumerGroupAdminSource.RawGroupInfo(
+          "expired-big-group",
+          "Stable",
+          "Classic",
+          1,
+          Map.of(tpExpiredBig, 100L),
+          Set.of(tpExpiredBig)
         ),
         // Zero lag -> white
         new ConsumerGroupAdminSource.RawGroupInfo(
@@ -180,33 +192,47 @@ final class ConsumerOverviewServiceTest {
           Set.of(tpClean)
         )
       ),
-      Map.of("events-topic", 2, "clean-topic", 1),
-      Map.of(tpExpired, 1500L, tpNormal, 1500L, tpClean, 500L),
-      Map.of(tpExpired, 1000L, tpNormal, 1000L, tpClean, 100L)
+      Map.of("events-topic", 2, "big-expired-topic", 1, "huge-normal-topic", 1, "clean-topic", 1),
+      Map.of(tpExpiredSmall, 1500L, tpNormal, 1500L, tpExpiredBig, 5000L, tpHugeNormal, 10000L, tpClean, 500L),
+      Map.of(tpExpiredSmall, 1000L, tpNormal, 1000L, tpExpiredBig, 1000L, tpHugeNormal, 1000L, tpClean, 100L)
     );
 
     final var snapshot = ConsumerOverviewService.buildSnapshot(rawData, Instant.parse("2026-12-03T02:00:00Z"));
-    assertEquals(1, snapshot.getExpiredOffsetConsumerCount());
-    assertEquals(2, snapshot.getLaggingConsumerCount());
-    assertEquals(570L, snapshot.getClusterTotalLag());
+    assertEquals(2, snapshot.getExpiredOffsetConsumerCount());
+    assertEquals(3, snapshot.getLaggingConsumerCount());
+    assertEquals(11520L, snapshot.getClusterTotalLag());
 
-    final var expired = snapshot.getConsumers().get(0);
-    assertEquals("expired-group", expired.getGroupId());
-    assertEquals(520L, expired.getTotalLag());
-    assertTrue(expired.isHasExpiredOffset());
-    assertEquals(1, expired.getExpiredOffsetPartitionCount());
-    assertEquals("text-danger font-weight-bold", expired.getLagCssClass());
-    assertEquals("text-danger font-weight-bold", expired.getTopics().get(0).getLagCssClass());
+    // Order: expired groups by lag desc first, then normal groups by lag desc
+    assertEquals(
+      List.of("expired-big-group", "expired-small-group", "huge-normal-lag-group", "zero-lag-group"),
+      snapshot.getConsumers().stream().map(ConsumerOverviewVO::getGroupId).toList()
+    );
 
-    final var normal = snapshot.getConsumers().get(1);
-    assertEquals("normal-lag-group", normal.getGroupId());
-    assertEquals(50L, normal.getTotalLag());
+    final var expiredBig = snapshot.getConsumers().get(0);
+    assertEquals(4000L, expiredBig.getTotalLag());
+    assertTrue(expiredBig.isHasExpiredOffset());
+    assertEquals("text-danger font-weight-bold", expiredBig.getLagCssClass());
+
+    final var expiredSmall = snapshot.getConsumers().get(1);
+    assertEquals(2520L, expiredSmall.getTotalLag());
+    assertTrue(expiredSmall.isHasExpiredOffset());
+    assertEquals(1, expiredSmall.getExpiredOffsetPartitionCount());
+    assertEquals("text-danger font-weight-bold", expiredSmall.getLagCssClass());
+    // Within a consumer group, the red expired topic (520 lag) sorts ahead of the yellow normal topic (2,000 lag)
+    assertEquals("events-topic", expiredSmall.getTopics().get(0).getTopic());
+    assertEquals(520L, expiredSmall.getTopics().get(0).getLag());
+    assertEquals("text-danger font-weight-bold", expiredSmall.getTopics().get(0).getLagCssClass());
+    assertEquals("huge-normal-topic", expiredSmall.getTopics().get(1).getTopic());
+    assertEquals(2000L, expiredSmall.getTopics().get(1).getLag());
+    assertEquals("text-warning font-weight-bold", expiredSmall.getTopics().get(1).getLagCssClass());
+
+    final var normal = snapshot.getConsumers().get(2);
+    assertEquals(5000L, normal.getTotalLag());
     assertFalse(normal.isHasExpiredOffset());
     assertEquals("text-warning font-weight-bold", normal.getLagCssClass());
     assertEquals("text-warning font-weight-bold", normal.getTopics().get(0).getLagCssClass());
 
-    final var zero = snapshot.getConsumers().get(2);
-    assertEquals("zero-lag-group", zero.getGroupId());
+    final var zero = snapshot.getConsumers().get(3);
     assertEquals(0L, zero.getTotalLag());
     assertFalse(zero.isHasExpiredOffset());
     assertEquals("", zero.getLagCssClass());

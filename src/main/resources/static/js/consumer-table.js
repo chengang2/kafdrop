@@ -65,6 +65,7 @@ $(document).ready(function () {
             return;
         }
         var sortType = $th.attr('data-sort-type') || 'text';
+        var sortExpiredFirst = $th.attr('data-sort-expired-first') === 'true';
         var rows = $tbody.children('tr.consumer-row').get();
         if (rows.length <= 1) {
             currentCol = colIndex;
@@ -77,6 +78,13 @@ $(document).ready(function () {
         rows.sort(function (a, b) {
             var $a = $(a);
             var $b = $(b);
+            if (sortExpiredFirst) {
+                var expA = $a.attr('data-has-expired') === 'true' ? 1 : 0;
+                var expB = $b.attr('data-has-expired') === 'true' ? 1 : 0;
+                if (expA !== expB) {
+                    return (expA - expB) * factor;
+                }
+            }
             var valA = getCellValue($a, colIndex, sortType);
             var valB = getCellValue($b, colIndex, sortType);
 

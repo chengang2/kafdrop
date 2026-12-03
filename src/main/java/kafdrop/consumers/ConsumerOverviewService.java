@@ -230,15 +230,27 @@ public class ConsumerOverviewService {
         final int totalPartitions = raw.topicPartitionCounts().getOrDefault(topic, 0);
 
         long topicLag = 0L;
+        int expiredOffsetPartitions = 0;
         boolean topicLagAvailable = !topicCommitted.isEmpty() && totalPartitions > 0;
         if (topicLagAvailable) {
           for (var entry : topicCommitted.entrySet()) {
-            final Long latestOffset = raw.latestOffsets().get(new TopicPartition(topic, entry.getKey()));
+            final var tp = new TopicPartition(topic, entry.getKey());
+            final Long latestOffset = raw.latestOffsets().get(tp);
             if (latestOffset == null || latestOffset < 0L) {
               topicLagAvailable = false;
+              expiredOffsetPartitions = 0;
               break;
             }
-            topicLag += Math.max(0L, latestOffset - entry.getValue());
+            final long committedOffset = entry.getValue();
+            final Long earliestOffset = raw.earliestOffsets().get(tp);
+            final long effectiveOffset;
+            if (earliestOffset != null && earliestOffset >= 0L && committedOffset < earliestOffset) {
+              expiredOffsetPartitions++;
+              effectiveOffset = earliestOffset;
+            } else {
+              effectiveOffset = committedOffset;
+            }
+            topicLag += Math.max(0L, latestOffset - effectiveOffset);
           }
         }
 
@@ -252,7 +264,8 @@ public class ConsumerOverviewService {
           coveredPartitions.size(),
           totalPartitions,
           topicLag,
-          topicLagAvailable
+          topicLagAvailable,
+          expiredOffsetPartitions
         ));
       }
 

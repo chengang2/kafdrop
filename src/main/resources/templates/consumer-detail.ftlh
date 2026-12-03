@@ -109,13 +109,16 @@
                     </tr>
                     </thead>
                     <tbody>
+                    <#assign topicHasExpiredOffset = false>
                     <#list consumerTopic.partitions as p>
+                        <#assign isExpiredOffset = (p.firstOffset gte 0 && p.offset lt p.firstOffset)>
+                        <#if isExpiredOffset><#assign topicHasExpiredOffset = true></#if>
                         <tr>
                             <td>${p.partitionId}</td>
                             <td>${p.firstOffset}</td>
                             <td>${p.size}</td>
-                            <td>${p.offset}</td>
-                            <td<#if p.lag gt 0> class="text-warning font-weight-bold"</#if>>${p.lag}</td>
+                            <td<#if isExpiredOffset> class="text-danger" title="Committed offset is behind First Offset (expired past log retention)"</#if>>${p.offset}</td>
+                            <td<#if isExpiredOffset> class="text-danger font-weight-bold" title="Committed offset is behind First Offset (expired past log retention)"<#elseif p.lag gt 0> class="text-warning font-weight-bold"</#if>>${p.lag}</td>
                             <#if consumerDetail??>
                                 <#if (consumerDetail.getOwner(consumerTopic.topic, p.partitionId))??>
                                     <#assign owner = consumerDetail.getOwner(consumerTopic.topic, p.partitionId)>
@@ -128,7 +131,7 @@
                     </#list>
                     <tr>
                         <td colspan="4"><b>Combined lag</b></td>
-                        <td<#if consumerTopic.lag gt 0> class="text-warning font-weight-bold"</#if>><b>${consumerTopic.lag}</b></td>
+                        <td<#if topicHasExpiredOffset> class="text-danger font-weight-bold" title="One or more partitions have committed offset behind First Offset (log retention)"<#elseif consumerTopic.lag gt 0> class="text-warning font-weight-bold"</#if>><b>${consumerTopic.lag}</b></td>
                         <#if consumerDetail??>
                             <td></td>
                         </#if>

@@ -110,6 +110,18 @@ final class ConsumerOverviewViewRenderingTest {
       Instant.parse("2026-12-01T06:00:00Z"),
       List.of(
         new ConsumerOverviewVO(
+          "expired-consumer-group",
+          "Stable",
+          "Classic",
+          2,
+          5000L,
+          true,
+          true,
+          List.of(
+            new ConsumerOverviewTopicVO("stale-topic", 4, 4, 5000L, true, 1)
+          )
+        ),
+        new ConsumerOverviewVO(
           "orders-consumer-group",
           "Stable",
           "Classic",
@@ -146,6 +158,10 @@ final class ConsumerOverviewViewRenderingTest {
       .contains("id=\"consumers-table\"")
       .contains("data-default-sort-col=\"4\"")
       .contains("data-default-sort-dir=\"desc\"")
+      .contains("(1 behind retention)")
+      .contains("text-danger font-weight-bold")
+      .contains("Committed offset is behind First Offset (log retention) on 1 partition")
+      .contains("text-warning font-weight-bold")
       .contains("href=\"/consumer/orders-consumer-group\"")
       .contains("href=\"/topic/orders-topic\"")
       .contains("(100% coverage, 1,250 lag)")
@@ -157,10 +173,14 @@ final class ConsumerOverviewViewRenderingTest {
 
     mockMvc.perform(get("/consumers").accept(MediaType.APPLICATION_JSON))
       .andExpect(status().isOk())
-      .andExpect(jsonPath("$.totalConsumerCount").value(2))
-      .andExpect(jsonPath("$.laggingConsumerCount").value(1))
-      .andExpect(jsonPath("$.clusterTotalLag").value(1250))
-      .andExpect(jsonPath("$.consumers[0].groupId").value("orders-consumer-group"));
+      .andExpect(jsonPath("$.totalConsumerCount").value(3))
+      .andExpect(jsonPath("$.laggingConsumerCount").value(2))
+      .andExpect(jsonPath("$.expiredOffsetConsumerCount").value(1))
+      .andExpect(jsonPath("$.clusterTotalLag").value(6250))
+      .andExpect(jsonPath("$.consumers[0].groupId").value("expired-consumer-group"))
+      .andExpect(jsonPath("$.consumers[0].hasExpiredOffset").value(true))
+      .andExpect(jsonPath("$.consumers[1].groupId").value("orders-consumer-group"))
+      .andExpect(jsonPath("$.consumers[1].hasExpiredOffset").value(false));
   }
 
   @Test
@@ -187,8 +207,13 @@ final class ConsumerOverviewViewRenderingTest {
     p1.setFirstOffset(0);
     p1.setSize(50);
     p1.setOffset(50);
+    final var p2 = new ConsumerPartitionVO("orders-consumer-group", "orders-topic", 2);
+    p2.setFirstOffset(1000);
+    p2.setSize(1200);
+    p2.setOffset(500);
     topicVo.addOffset(p0);
     topicVo.addOffset(p1);
+    topicVo.addOffset(p2);
     consumerVo.addTopic(topicVo);
     when(kafkaMonitor.getConsumersByGroup("orders-consumer-group")).thenReturn(List.of(consumerVo));
 
@@ -223,6 +248,8 @@ final class ConsumerOverviewViewRenderingTest {
       .contains("Active Members (1)")
       .contains("Consumer Instance Owner")
       .contains("order-svc-1 (10.0.0.21)")
-      .contains("text-warning font-weight-bold\">5</td>");
+      .contains("text-warning font-weight-bold\">5</td>")
+      .contains("text-danger font-weight-bold\" title=\"Committed offset is behind First Offset (expired past log retention)\">200</td>")
+      .contains("text-danger font-weight-bold\" title=\"One or more partitions have committed offset behind First Offset (log retention)\"><b>205</b></td>");
   }
 }

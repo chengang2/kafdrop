@@ -145,6 +145,75 @@ final class ConsumerOverviewServiceTest {
   }
 
   @Test
+  void clampsExpiredOffsetLagToRetentionWindowAndFlagsThreeColorTiers() {
+    final var tpExpired = new TopicPartition("events-topic", 0);
+    final var tpNormal = new TopicPartition("events-topic", 1);
+    final var tpClean = new TopicPartition("clean-topic", 0);
+
+    final var rawData = new ConsumerGroupAdminSource.RawConsumerClusterData(
+      List.of(
+        // Committed offset (200) is behind First Offset (1000) on partition 0 -> clamped lag = 1500 - 1000 = 500, plus 20 on p1 = 520
+        new ConsumerGroupAdminSource.RawGroupInfo(
+          "expired-group",
+          "Stable",
+          "Classic",
+          2,
+          Map.of(tpExpired, 200L, tpNormal, 1480L),
+          Set.of(tpExpired, tpNormal)
+        ),
+        // Normal lag within retention (1450 >= 1000) -> yellow
+        new ConsumerGroupAdminSource.RawGroupInfo(
+          "normal-lag-group",
+          "Stable",
+          "Classic",
+          1,
+          Map.of(tpNormal, 1450L),
+          Set.of(tpNormal)
+        ),
+        // Zero lag -> white
+        new ConsumerGroupAdminSource.RawGroupInfo(
+          "zero-lag-group",
+          "Stable",
+          "Classic",
+          1,
+          Map.of(tpClean, 500L),
+          Set.of(tpClean)
+        )
+      ),
+      Map.of("events-topic", 2, "clean-topic", 1),
+      Map.of(tpExpired, 1500L, tpNormal, 1500L, tpClean, 500L),
+      Map.of(tpExpired, 1000L, tpNormal, 1000L, tpClean, 100L)
+    );
+
+    final var snapshot = ConsumerOverviewService.buildSnapshot(rawData, Instant.parse("2026-12-03T02:00:00Z"));
+    assertEquals(1, snapshot.getExpiredOffsetConsumerCount());
+    assertEquals(2, snapshot.getLaggingConsumerCount());
+    assertEquals(570L, snapshot.getClusterTotalLag());
+
+    final var expired = snapshot.getConsumers().get(0);
+    assertEquals("expired-group", expired.getGroupId());
+    assertEquals(520L, expired.getTotalLag());
+    assertTrue(expired.isHasExpiredOffset());
+    assertEquals(1, expired.getExpiredOffsetPartitionCount());
+    assertEquals("text-danger font-weight-bold", expired.getLagCssClass());
+    assertEquals("text-danger font-weight-bold", expired.getTopics().get(0).getLagCssClass());
+
+    final var normal = snapshot.getConsumers().get(1);
+    assertEquals("normal-lag-group", normal.getGroupId());
+    assertEquals(50L, normal.getTotalLag());
+    assertFalse(normal.isHasExpiredOffset());
+    assertEquals("text-warning font-weight-bold", normal.getLagCssClass());
+    assertEquals("text-warning font-weight-bold", normal.getTopics().get(0).getLagCssClass());
+
+    final var zero = snapshot.getConsumers().get(2);
+    assertEquals("zero-lag-group", zero.getGroupId());
+    assertEquals(0L, zero.getTotalLag());
+    assertFalse(zero.isHasExpiredOffset());
+    assertEquals("", zero.getLagCssClass());
+    assertEquals("", zero.getTopics().get(0).getLagCssClass());
+  }
+
+  @Test
   void cachesSnapshotWithinTtlAndRefreshesOnDemandOrExpiry() {
     final var source = mock(ConsumerGroupAdminSource.class);
     when(source.loadAll()).thenReturn(new ConsumerGroupAdminSource.RawConsumerClusterData(List.of(), Map.of(), Map.of()));

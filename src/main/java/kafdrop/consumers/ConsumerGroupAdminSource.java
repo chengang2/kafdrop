@@ -50,12 +50,20 @@ public interface ConsumerGroupAdminSource {
   record RawConsumerClusterData(
     List<RawGroupInfo> groups,
     Map<String, Integer> topicPartitionCounts,
-    Map<TopicPartition, Long> latestOffsets
+    Map<TopicPartition, Long> latestOffsets,
+    Map<TopicPartition, Long> earliestOffsets
   ) {
+    public RawConsumerClusterData(List<RawGroupInfo> groups,
+                                  Map<String, Integer> topicPartitionCounts,
+                                  Map<TopicPartition, Long> latestOffsets) {
+      this(groups, topicPartitionCounts, latestOffsets, Map.of());
+    }
+
     public RawConsumerClusterData {
       groups = groups != null ? List.copyOf(groups) : List.of();
       topicPartitionCounts = topicPartitionCounts != null ? Collections.unmodifiableMap(topicPartitionCounts) : Map.of();
       latestOffsets = latestOffsets != null ? Collections.unmodifiableMap(latestOffsets) : Map.of();
+      earliestOffsets = earliestOffsets != null ? Collections.unmodifiableMap(earliestOffsets) : Map.of();
     }
   }
 }

@@ -28,12 +28,22 @@ public final class ConsumerOverviewTopicVO {
   private final int coveragePercent;
   private final long lag;
   private final boolean lagAvailable;
+  private final int expiredOffsetPartitionCount;
 
   public ConsumerOverviewTopicVO(String topic,
                                  int coveredPartitions,
                                  int totalPartitions,
                                  long lag,
                                  boolean lagAvailable) {
+    this(topic, coveredPartitions, totalPartitions, lag, lagAvailable, 0);
+  }
+
+  public ConsumerOverviewTopicVO(String topic,
+                                 int coveredPartitions,
+                                 int totalPartitions,
+                                 long lag,
+                                 boolean lagAvailable,
+                                 int expiredOffsetPartitionCount) {
     this.topic = topic;
     this.coveredPartitions = Math.max(0, coveredPartitions);
     this.totalPartitions = Math.max(0, totalPartitions);
@@ -42,6 +52,7 @@ public final class ConsumerOverviewTopicVO {
       : -1;
     this.lagAvailable = lagAvailable;
     this.lag = lagAvailable ? Math.max(0L, lag) : -1L;
+    this.expiredOffsetPartitionCount = Math.max(0, expiredOffsetPartitionCount);
   }
 
   public String getTopic() {
@@ -70,6 +81,36 @@ public final class ConsumerOverviewTopicVO {
 
   public boolean isHasLag() {
     return lagAvailable && lag > 0L;
+  }
+
+  public int getExpiredOffsetPartitionCount() {
+    return expiredOffsetPartitionCount;
+  }
+
+  public boolean isHasExpiredOffset() {
+    return expiredOffsetPartitionCount > 0;
+  }
+
+  public String getLagCssClass() {
+    if (isHasExpiredOffset()) {
+      return "text-danger font-weight-bold";
+    }
+    if (isHasLag()) {
+      return "text-warning font-weight-bold";
+    }
+    if (!lagAvailable) {
+      return "text-muted";
+    }
+    return "";
+  }
+
+  public String getExpiredOffsetTooltip() {
+    if (expiredOffsetPartitionCount <= 0) {
+      return "";
+    }
+    return "Committed offset is behind First Offset (log retention) on "
+      + expiredOffsetPartitionCount
+      + (expiredOffsetPartitionCount == 1 ? " partition" : " partitions");
   }
 
   public String getCoverageLabel() {

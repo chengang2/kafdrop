@@ -182,7 +182,7 @@ public class KafkaConsumerGroupAdminSource implements ConsumerGroupAdminSource {
       .collect(Collectors.toSet());
 
     final long offsetsStartMs = System.currentTimeMillis();
-    final Map<TopicPartition, Long> latestOffsets = fetchLatestOffsetsBatch(client, existingCommittedPartitions);
+    final PartitionOffsetBounds offsetBounds = fetchPartitionOffsetBoundsBatch(client, existingCommittedPartitions);
     final long offsetsMs = System.currentTimeMillis() - offsetsStartMs;
 
     final long totalMs = System.currentTimeMillis() - totalStartMs;
@@ -196,7 +196,7 @@ public class KafkaConsumerGroupAdminSource implements ConsumerGroupAdminSource {
         totalMs, listMs, groupMetaMs, topicsMs, offsetsMs);
     }
 
-    return new RawConsumerClusterData(rawGroups, topicPartitionCounts, latestOffsets);
+    return new RawConsumerClusterData(rawGroups, topicPartitionCounts, offsetBounds.latestOffsets(), offsetBounds.earliestOffsets());
   }
 
   @Override
@@ -515,42 +515,79 @@ public class KafkaConsumerGroupAdminSource implements ConsumerGroupAdminSource {
     return counts;
   }
 
-  private Map<TopicPartition, Long> fetchLatestOffsetsBatch(AdminClient client, Collection<TopicPartition> partitions) {
+  private PartitionOffsetBounds fetchPartitionOffsetBoundsBatch(AdminClient client, Collection<TopicPartition> partitions) {
     if (partitions.isEmpty()) {
-      return Map.of();
+      return new PartitionOffsetBounds(Map.of(), Map.of());
     }
     final var latestOffsets = new HashMap<TopicPartition, Long>(partitions.size());
+    final var earliestOffsets = new HashMap<TopicPartition, Long>(partitions.size());
     final var partitionList = new ArrayList<>(partitions);
     final var listOpts = new ListOffsetsOptions().timeoutMs(BATCH_RPC_TIMEOUT_MS);
     for (var batch : partitionList(partitionList, PARTITION_OFFSET_BATCH_SIZE)) {
       final long deadlineNanos = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(BATCH_FUTURE_TIMEOUT_MS);
-      final var specs = batch.stream()
+      final var latestSpecs = batch.stream()
         .collect(Collectors.toMap(Function.identity(), ignored -> OffsetSpec.latest()));
-      final var offsetsResult = client.listOffsets(specs, listOpts);
+      final var earliestSpecs = batch.stream()
+        .collect(Collectors.toMap(Function.identity(), ignored -> OffsetSpec.earliest()));
+      // Issue latest and earliest ListOffsets concurrently so both pipeline in a single round-trip window
+      final var latestResult = client.listOffsets(latestSpecs, listOpts);
+      final var earliestResult = client.listOffsets(earliestSpecs, listOpts);
+
       for (var tp : batch) {
-        try {
-          final var info = offsetsResult.partitionResult(tp).get(remainingMillis(deadlineNanos), TimeUnit.MILLISECONDS);
-          if (info != null && info.offset() >= 0) {
-            latestOffsets.put(tp, info.offset());
+        if (latestResult != null) {
+          try {
+            final var info = latestResult.partitionResult(tp).get(remainingMillis(deadlineNanos), TimeUnit.MILLISECONDS);
+            if (info != null && info.offset() >= 0) {
+              latestOffsets.put(tp, info.offset());
+            }
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Failed to load consumer group metadata from Kafka", e);
+          } catch (TimeoutException e) {
+            LOG.warn("Timed out fetching latest offset for {}; marking lag unavailable", tp);
+          } catch (ExecutionException e) {
+            final Throwable cause = e.getCause();
+            if (cause instanceof UnknownTopicOrPartitionException
+              || cause instanceof LeaderNotAvailableException
+              || cause instanceof TopicAuthorizationException) {
+              LOG.debug("Latest offset unavailable for {}: {}", tp, cause.getMessage());
+            } else {
+              LOG.warn("Failed to fetch latest offset for {}: {}", tp, cause != null ? cause.getMessage() : e.getMessage());
+            }
           }
-        } catch (InterruptedException e) {
-          Thread.currentThread().interrupt();
-          throw new IllegalStateException("Failed to load consumer group metadata from Kafka", e);
-        } catch (TimeoutException e) {
-          LOG.warn("Timed out fetching latest offset for {}; marking lag unavailable", tp);
-        } catch (ExecutionException e) {
-          final Throwable cause = e.getCause();
-          if (cause instanceof UnknownTopicOrPartitionException
-            || cause instanceof LeaderNotAvailableException
-            || cause instanceof TopicAuthorizationException) {
-            LOG.debug("Latest offset unavailable for {}: {}", tp, cause.getMessage());
-          } else {
-            LOG.warn("Failed to fetch latest offset for {}: {}", tp, cause != null ? cause.getMessage() : e.getMessage());
+        }
+
+        if (earliestResult != null) {
+          try {
+            final var info = earliestResult.partitionResult(tp).get(remainingMillis(deadlineNanos), TimeUnit.MILLISECONDS);
+            if (info != null && info.offset() >= 0) {
+              earliestOffsets.put(tp, info.offset());
+            }
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Failed to load consumer group metadata from Kafka", e);
+          } catch (TimeoutException e) {
+            LOG.debug("Timed out fetching earliest offset for {}", tp);
+          } catch (ExecutionException e) {
+            final Throwable cause = e.getCause();
+            if (cause instanceof UnknownTopicOrPartitionException
+              || cause instanceof LeaderNotAvailableException
+              || cause instanceof TopicAuthorizationException) {
+              LOG.debug("Earliest offset unavailable for {}: {}", tp, cause.getMessage());
+            } else {
+              LOG.debug("Failed to fetch earliest offset for {}: {}", tp, cause != null ? cause.getMessage() : e.getMessage());
+            }
           }
         }
       }
     }
-    return latestOffsets;
+    return new PartitionOffsetBounds(latestOffsets, earliestOffsets);
+  }
+
+  private record PartitionOffsetBounds(
+    Map<TopicPartition, Long> latestOffsets,
+    Map<TopicPartition, Long> earliestOffsets
+  ) {
   }
 
   static String resolveState(ConsumerGroupDescription description, GroupListing listing) {

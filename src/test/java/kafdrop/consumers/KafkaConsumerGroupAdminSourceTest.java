@@ -121,11 +121,18 @@ final class KafkaConsumerGroupAdminSourceTest {
     when(adminClient.describeTopics(anyCollection(), any(DescribeTopicsOptions.class)))
       .thenReturn(describeTopicsResult);
 
-    // ListOffsets(latest) for existing committed partitions only (not deleted topics or uncommitted assigned partitions)
-    final var listOffsetsResult = mock(ListOffsetsResult.class);
-    when(listOffsetsResult.partitionResult(tp0))
+    // ListOffsets(latest + earliest) for existing committed partitions only (not deleted topics or uncommitted assigned partitions)
+    final var latestOffsetsResult = mock(ListOffsetsResult.class);
+    when(latestOffsetsResult.partitionResult(tp0))
       .thenReturn(KafkaFuture.completedFuture(new ListOffsetsResult.ListOffsetsResultInfo(120L, 0L, Optional.empty())));
-    when(adminClient.listOffsets(anyMap(), any(ListOffsetsOptions.class))).thenReturn(listOffsetsResult);
+    final var earliestOffsetsResult = mock(ListOffsetsResult.class);
+    when(earliestOffsetsResult.partitionResult(tp0))
+      .thenReturn(KafkaFuture.completedFuture(new ListOffsetsResult.ListOffsetsResultInfo(15L, 0L, Optional.empty())));
+    when(adminClient.listOffsets(anyMap(), any(ListOffsetsOptions.class))).thenAnswer(invocation -> {
+      final Map<TopicPartition, OffsetSpec> specs = invocation.getArgument(0);
+      final boolean isEarliest = specs.values().stream().anyMatch(OffsetSpec.EarliestSpec.class::isInstance);
+      return isEarliest ? earliestOffsetsResult : latestOffsetsResult;
+    });
 
     final var source = new KafkaConsumerGroupAdminSource(new KafkaConfiguration(), adminClient);
     final var raw = source.loadAll();
@@ -133,11 +140,13 @@ final class KafkaConsumerGroupAdminSourceTest {
     assertEquals(2, raw.groups().size());
     assertEquals(Map.of("orders-topic", 2), raw.topicPartitionCounts());
     assertEquals(Map.of(tp0, 120L), raw.latestOffsets());
+    assertEquals(Map.of(tp0, 15L), raw.earliestOffsets());
     assertFalse(raw.topicPartitionCounts().containsKey("deleted-topic"));
 
     final ArgumentCaptor<Map<TopicPartition, OffsetSpec>> offsetSpecsCaptor = ArgumentCaptor.forClass(Map.class);
-    verify(adminClient).listOffsets(offsetSpecsCaptor.capture(), any(ListOffsetsOptions.class));
-    assertEquals(Set.of(tp0), offsetSpecsCaptor.getValue().keySet());
+    verify(adminClient, times(2)).listOffsets(offsetSpecsCaptor.capture(), any(ListOffsetsOptions.class));
+    assertEquals(List.of(Set.of(tp0), Set.of(tp0)),
+      offsetSpecsCaptor.getAllValues().stream().map(Map::keySet).toList());
 
     // Legacy broker without ListGroups v5 uses concurrent 1-group OffsetFetch calls to avoid AdminApiDriver backoff
     final ArgumentCaptor<Map<String, ListConsumerGroupOffsetsSpec>> groupOffsetSpecsCaptor = ArgumentCaptor.forClass(Map.class);

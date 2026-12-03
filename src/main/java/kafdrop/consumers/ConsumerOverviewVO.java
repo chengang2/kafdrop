@@ -31,6 +31,7 @@ public final class ConsumerOverviewVO {
   private final boolean lagAvailable;
   private final boolean hasCommittedOffsets;
   private final List<ConsumerOverviewTopicVO> topics;
+  private final int expiredOffsetPartitionCount;
 
   public ConsumerOverviewVO(String groupId,
                             String state,
@@ -48,6 +49,9 @@ public final class ConsumerOverviewVO {
     this.totalLag = lagAvailable ? Math.max(0L, totalLag) : -1L;
     this.hasCommittedOffsets = hasCommittedOffsets;
     this.topics = topics != null ? List.copyOf(topics) : List.of();
+    this.expiredOffsetPartitionCount = this.topics.stream()
+      .mapToInt(ConsumerOverviewTopicVO::getExpiredOffsetPartitionCount)
+      .sum();
   }
 
   public String getGroupId() {
@@ -80,6 +84,33 @@ public final class ConsumerOverviewVO {
 
   public boolean isHasLag() {
     return lagAvailable && totalLag > 0L;
+  }
+
+  public int getExpiredOffsetPartitionCount() {
+    return expiredOffsetPartitionCount;
+  }
+
+  public boolean isHasExpiredOffset() {
+    return expiredOffsetPartitionCount > 0;
+  }
+
+  public String getLagCssClass() {
+    if (isHasExpiredOffset()) {
+      return "text-danger font-weight-bold";
+    }
+    if (isHasLag()) {
+      return "text-warning font-weight-bold";
+    }
+    return "";
+  }
+
+  public String getExpiredOffsetTooltip() {
+    if (expiredOffsetPartitionCount <= 0) {
+      return "";
+    }
+    return "Committed offset is behind First Offset (log retention) on "
+      + expiredOffsetPartitionCount
+      + (expiredOffsetPartitionCount == 1 ? " partition" : " partitions");
   }
 
   public boolean isActive() {

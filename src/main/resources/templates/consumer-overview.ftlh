@@ -107,6 +107,9 @@
                     <#if consumerSnapshot.clusterTotalLag gt 0>
                         <span class="ml-2">(combined lag: <strong>${consumerSnapshot.formattedClusterTotalLag}</strong>)</span>
                     </#if>
+                    <#if consumerSnapshot.expiredOffsetConsumerCount gt 0>
+                        <span class="text-danger font-weight-bold ml-2" title="Consumer groups with committed offset behind First Offset (log retention)">(${consumerSnapshot.expiredOffsetConsumerCount} behind retention)</span>
+                    </#if>
                 </td>
             </tr>
             </tbody>
@@ -150,7 +153,7 @@
                 </th>
                 <th class="sortable text-right" data-sort-type="number" data-default-dir="desc">
                     Total Lag
-                    <a title="Sum of partition lag across all topics with committed offsets for this consumer group"
+                    <a title="Sum of partition lag across all topics with committed offsets (yellow: normal lag; red: committed offset behind First Offset / log retention)"
                        data-toggle="tooltip" data-placement="top" href="#"
                     ><i class="fa fa-question-circle"></i></a>
                     <i class="fa fa-sort sort-icon"></i>
@@ -167,7 +170,7 @@
                 </tr>
             <#else>
                 <#list consumers as c>
-                    <tr class="consumer-row" data-has-lag="${c.hasLag?string('true', 'false')}">
+                    <tr class="consumer-row" data-has-lag="${(c.hasLag || c.hasExpiredOffset)?string('true', 'false')}">
                         <td class="consumer-group-cell" data-sort-value="${c.groupId}">
                             <#if c.hasCommittedOffsets>
                                 <a href="<@spring.url '/consumer/${c.groupId}'/>">${c.groupId}</a>
@@ -180,7 +183,7 @@
                         </td>
                         <td class="text-right" data-sort-value="${c.memberCount?c}">${c.memberCount}</td>
                         <td class="text-right" data-sort-value="${c.topicCount?c}">${c.topicCount}</td>
-                        <td class="text-right <#if c.hasLag>warning font-weight-bold</#if>" data-sort-value="${c.sortLagValue?c}">
+                        <td class="text-right<#if c.lagCssClass?has_content> ${c.lagCssClass}</#if>"<#if c.hasExpiredOffset> title="${c.expiredOffsetTooltip}"</#if> data-sort-value="${c.sortLagValue?c}">
                             ${c.formattedTotalLag}
                         </td>
                         <td data-sort-value="<#list c.topics as t>${t.topic}<#if t_has_next> </#if></#list>">
@@ -191,7 +194,7 @@
                                     <#list c.topics as t>
                                         <li>
                                             <a href="<@spring.url '/topic/${t.topic}'/>">${t.topic}</a>:
-                                            <span class="<#if t.hasLag>text-warning font-weight-bold<#elseif !t.lagAvailable>text-muted</#if>">${t.summaryLabel}</span>
+                                            <span<#if t.lagCssClass?has_content> class="${t.lagCssClass}"</#if><#if t.hasExpiredOffset> title="${t.expiredOffsetTooltip}"</#if>>${t.summaryLabel}</span>
                                         </li>
                                     </#list>
                                 </ul>

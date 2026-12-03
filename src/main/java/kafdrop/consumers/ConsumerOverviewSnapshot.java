@@ -33,6 +33,7 @@ public final class ConsumerOverviewSnapshot {
   private final List<ConsumerOverviewVO> consumers;
   private final int activeConsumerCount;
   private final int laggingConsumerCount;
+  private final int expiredOffsetConsumerCount;
   private final long clusterTotalLag;
 
   public ConsumerOverviewSnapshot(Instant lastUpdated, List<ConsumerOverviewVO> consumers) {
@@ -40,6 +41,7 @@ public final class ConsumerOverviewSnapshot {
     this.consumers = consumers != null ? List.copyOf(consumers) : List.of();
     this.activeConsumerCount = (int) this.consumers.stream().filter(ConsumerOverviewVO::isActive).count();
     this.laggingConsumerCount = (int) this.consumers.stream().filter(ConsumerOverviewVO::isHasLag).count();
+    this.expiredOffsetConsumerCount = (int) this.consumers.stream().filter(ConsumerOverviewVO::isHasExpiredOffset).count();
     this.clusterTotalLag = this.consumers.stream()
       .filter(ConsumerOverviewVO::isLagAvailable)
       .mapToLong(ConsumerOverviewVO::getTotalLag)
@@ -68,6 +70,10 @@ public final class ConsumerOverviewSnapshot {
 
   public int getLaggingConsumerCount() {
     return laggingConsumerCount;
+  }
+
+  public int getExpiredOffsetConsumerCount() {
+    return expiredOffsetConsumerCount;
   }
 
   public long getClusterTotalLag() {
